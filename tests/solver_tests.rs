@@ -1,5 +1,5 @@
-use calculatorcli::i18n::Lang;
-use calculatorcli::solver::{self, SolveResponse, Status};
+use jabr::i18n::Lang;
+use jabr::solver::{self, SolveResponse, Status};
 
 fn run(input: &str) -> SolveResponse {
     solver::solve(input, Lang::En)

@@ -105,13 +105,13 @@ fn push_script(chars: &[char], start: usize, out: &mut String, script: Script) -
     }
 
     // `^(2n)` → raise the group, dropping the parentheses when possible.
-    if chars[start] == '(' {
-        if let Some(close) = matching_paren(chars, start) {
-            let inner = &chars[start + 1..close];
-            if let Some(rendered) = render_script(inner, script) {
-                out.push_str(&rendered);
-                return close + 1;
-            }
+    if chars[start] == '('
+        && let Some(close) = matching_paren(chars, start)
+    {
+        let inner = &chars[start + 1..close];
+        if let Some(rendered) = render_script(inner, script) {
+            out.push_str(&rendered);
+            return close + 1;
         }
     }
 
@@ -245,8 +245,8 @@ fn subscript(c: char) -> Option<char> {
 fn push_word(word: &[char], previous: Option<char>, next: Option<char>, out: &mut String) {
     let text: String = word.iter().collect();
     let article = matches!(text.as_str(), "a" | "A")
-        && previous.map_or(true, char::is_whitespace)
-        && next.map_or(true, char::is_whitespace);
+        && previous.is_none_or(char::is_whitespace)
+        && next.is_none_or(char::is_whitespace);
     match text.as_str() {
         "sqrt" => out.push('\u{221a}'),
         "pi" => out.push('\u{03c0}'),

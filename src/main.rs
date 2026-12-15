@@ -1,12 +1,15 @@
+//! Entry point of the Jabr desktop app.
+//!
+//! Jabr is a Persian-first equation solver and inverse-function tool.  This
+//! binary only parses the command-line flags (language selection, version and
+//! help) and hands control to the Iced interface in [`jabr::gui`].
+
 use std::process::ExitCode;
 
-use calculatorcli::i18n::Lang;
-use calculatorcli::{cli, gui};
+use jabr::gui;
+use jabr::i18n::Lang;
 
 fn main() -> ExitCode {
-    #[cfg(windows)]
-    prepare_windows_console();
-
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -15,7 +18,7 @@ fn main() -> ExitCode {
     }
 
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("calculatorcli {}", env!("CARGO_PKG_VERSION"));
+        println!("jabr {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
 
@@ -38,22 +41,11 @@ fn main() -> ExitCode {
         }
     }
 
-    if args.iter().any(|a| a == "--cli") {
-        return match cli::run(lang) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("CLI error: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-
     // On Windows a double-clicked Rust binary also opens a console window.
-    // Detach it in GUI mode so users see just the app; `--cli` keeps it.
+    // Detach it so users see just the app.
     #[cfg(windows)]
     detach_console();
 
-    // Default: launch the native desktop GUI (Iced on Windows/macOS/Linux).
     match gui::run(lang) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -65,18 +57,22 @@ fn main() -> ExitCode {
 
 fn print_help() {
     println!(
-        "Equation Solver \u{2014} native desktop app for Windows, macOS and Linux
+        "Jabr \u{2014} equation & inverse-function solver for Windows, macOS and Linux
 
-Usage (installed binary):
-  calculatorcli                   GUI in Persian (default)
-  calculatorcli --en              GUI in English
-  calculatorcli --cli             terminal calculator
-  calculatorcli --cli --fa        terminal calculator in Persian
-  calculatorcli --lang=fa|en      pick the language explicitly
-  calculatorcli --version         print version
-  calculatorcli --help            show this help
+Usage:
+  jabr                   launch the app in Persian (default)
+  jabr --en              launch the app in English
+  jabr --fa              force Persian
+  jabr --lang=fa|en      pick the language explicitly
+  jabr --version         print version
+  jabr --help            show this help
 
-Running from source on any OS: cargo run -- [options]"
+Two tools share the window:
+  Solve equation   equations, systems and expressions (e.g. x^2 - 5x + 6 = 0)
+  Invert function  f(x) = ..., y = ..., inverse(...) or a bare expression
+                   (e.g. f(x) = 2x + 3, f(x) = x^2 - 5x + 6, f(x) = 1/x^2)
+
+Running from source: cargo run -- [options]"
     );
 }
 
@@ -89,34 +85,5 @@ fn detach_console() {
     }
     unsafe {
         let _ = FreeConsole();
-    }
-}
-
-/// Windows: make the console UTF-8 (Persian text) and enable virtual-terminal
-/// processing so the CLI's ANSI colours work in cmd.exe and PowerShell too.
-/// Modern Windows Terminal already does both; this is a no-op elsewhere.
-#[cfg(windows)]
-fn prepare_windows_console() {
-    const STD_OUTPUT_HANDLE: u32 = u32::MAX - 10; // -11i32
-    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
-    const CP_UTF8: u32 = 65001;
-
-    unsafe extern "system" {
-        fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
-        fn GetConsoleMode(handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
-        fn SetConsoleMode(handle: *mut std::ffi::c_void, mode: u32) -> i32;
-        fn SetConsoleOutputCP(code_page: u32) -> i32;
-    }
-
-    unsafe {
-        let _ = SetConsoleOutputCP(CP_UTF8);
-        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
-        if handle.is_null() || handle == usize::MAX as *mut std::ffi::c_void {
-            return; // redirected output / no console
-        }
-        let mut mode = 0u32;
-        if GetConsoleMode(handle, &mut mode) != 0 {
-            let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-        }
     }
 }

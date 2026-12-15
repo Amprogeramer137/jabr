@@ -18,8 +18,11 @@ const MATH_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/STIXTwoMath-Regula
 const MONO_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 const PERSIAN_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Regular.ttf");
 
+/// Cache key: the text, its size in hundredths of a pixel and the family.
+type WidthKey = (String, u32, String);
+
 static FONTS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
-static CACHE: OnceLock<Mutex<HashMap<(String, u32, String), f32>>> = OnceLock::new();
+static CACHE: OnceLock<Mutex<HashMap<WidthKey, f32>>> = OnceLock::new();
 
 fn font_system() -> &'static Mutex<FontSystem> {
     FONTS.get_or_init(|| {

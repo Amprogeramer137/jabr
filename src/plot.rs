@@ -6,6 +6,7 @@
 //! draws each equation as a curve in the x–y plane.
 
 use crate::i18n::{self, Lang};
+use crate::solver::inverse;
 use crate::solver::parser::{
     Expr, normalize_input, parse_expression, split_equation, split_statements,
 };
@@ -17,6 +18,8 @@ pub enum CurveKind {
     Main,
     /// The right-hand side (or the following equations).
     Other,
+    /// One branch of an inverse function.
+    Inverse,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +37,8 @@ pub struct Plot {
     pub x_max: f64,
     pub y_min: f64,
     pub y_max: f64,
+    /// Draw the mirror line `y = x` (used by inverse plots).
+    pub identity: bool,
     pub caption: String,
 }
 
@@ -72,6 +77,12 @@ pub fn build(input: &str, lang: Lang) -> Option<Plot> {
 }
 
 fn eval(expr: &Expr, x: f64, y: f64) -> Option<f64> {
+    eval_named(expr, "x", x, y)
+}
+
+/// Evaluate `expr` with `x` bound to `variable`.  Other unknown variables
+/// yield `None`, except `y` in system plots.
+fn eval_named(expr: &Expr, variable: &str, x: f64, y: f64) -> Option<f64> {
     let finite = |value: f64| {
         if value.is_finite() && value.abs() < 1e12 {
             Some(value)
@@ -82,44 +93,52 @@ fn eval(expr: &Expr, x: f64, y: f64) -> Option<f64> {
 
     match expr {
         Expr::Num(value) => finite(value.to_f64()?),
-        Expr::Var(name) => match name.as_str() {
-            "x" => finite(x),
-            "y" => finite(y),
-            _ => None,
-        },
-        Expr::Neg(inner) => finite(-eval(inner, x, y)?),
+        Expr::Var(name) => {
+            if name == variable {
+                finite(x)
+            } else if name == "y" {
+                finite(y)
+            } else {
+                None
+            }
+        }
+        Expr::Neg(inner) => finite(-eval_named(inner, variable, x, y)?),
         Expr::Add(items) => {
             let mut sum = 0.0;
             for item in items {
-                sum += eval(item, x, y)?;
+                sum += eval_named(item, variable, x, y)?;
             }
             finite(sum)
         }
-        Expr::Sub(a, b) => finite(eval(a, x, y)? - eval(b, x, y)?),
+        Expr::Sub(a, b) => finite(eval_named(a, variable, x, y)? - eval_named(b, variable, x, y)?),
         Expr::Mul(items) => {
             let mut product = 1.0;
             for item in items {
-                product *= eval(item, x, y)?;
+                product *= eval_named(item, variable, x, y)?;
             }
             finite(product)
         }
         Expr::Div(a, b) => {
-            let denominator = eval(b, x, y)?;
+            let denominator = eval_named(b, variable, x, y)?;
             if denominator.abs() < 1e-12 {
                 return None;
             }
-            finite(eval(a, x, y)? / denominator)
+            finite(eval_named(a, variable, x, y)? / denominator)
         }
         Expr::Pow(base, exponent) => {
-            let base = eval(base, x, y)?;
-            let exponent = eval(exponent, x, y)?;
+            let base = eval_named(base, variable, x, y)?;
+            let exponent = eval_named(exponent, variable, x, y)?;
             if base < 0.0 && exponent.fract().abs() > 1e-9 {
+                // Odd roots of negative numbers are real: ∛(−8) = −2.
+                if (exponent - 1.0 / 3.0).abs() < 1e-9 {
+                    return finite(-(-base).powf(exponent));
+                }
                 return None;
             }
             finite(base.powf(exponent))
         }
         Expr::Sqrt(inner) => {
-            let value = eval(inner, x, y)?;
+            let value = eval_named(inner, variable, x, y)?;
             if value < 0.0 {
                 return None;
             }
@@ -154,15 +173,16 @@ fn find_roots(f: &Expr) -> Vec<f64> {
 
     while x <= 24.0 {
         let value = eval(f, x, 0.0);
-        if let (Some((before, former)), Some(current)) = (previous, value) {
-            if former.abs() < 1e3 && current.abs() < 1e3 {
-                if former == 0.0 {
-                    roots.push(before);
-                } else if former.signum() != current.signum() {
-                    let root = bisect_x(f, before, x);
-                    if !roots.iter().any(|old: &f64| (old - root).abs() < 1e-3) {
-                        roots.push(root);
-                    }
+        if let (Some((before, former)), Some(current)) = (previous, value)
+            && former.abs() < 1e3
+            && current.abs() < 1e3
+        {
+            if former == 0.0 {
+                roots.push(before);
+            } else if former.signum() != current.signum() {
+                let root = bisect_x(f, before, x);
+                if !roots.iter().any(|old: &f64| (old - root).abs() < 1e-3) {
+                    roots.push(root);
                 }
             }
         }
@@ -247,6 +267,7 @@ fn single(left: &Expr, right: &Expr, lang: Lang) -> Option<Plot> {
         x_max,
         y_min,
         y_max,
+        identity: false,
         caption: i18n::pick_str(
             lang,
             "نمودار · محل برخوردها همان جوابها است",
@@ -282,10 +303,12 @@ fn solve_for_y(f: &Expr, x: f64) -> Option<f64> {
     for index in 0..=steps {
         let y = low + (high - low) * index as f64 / steps as f64;
         let value = eval(f, x, y);
-        if let (Some((before, former)), Some(current)) = (previous, value) {
-            if former.abs() < 1e3 && current.abs() < 1e3 && former.signum() != current.signum() {
-                return Some(bisect_y(f, x, before, y));
-            }
+        if let (Some((before, former)), Some(current)) = (previous, value)
+            && former.abs() < 1e3
+            && current.abs() < 1e3
+            && former.signum() != current.signum()
+        {
+            return Some(bisect_y(f, x, before, y));
         }
         previous = value.map(|value| (y, value));
     }
@@ -305,10 +328,10 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
         let mut points = Vec::with_capacity(samples + 1);
         for sample in 0..=samples {
             let x = -6.0 + 12.0 * sample as f64 / samples as f64;
-            if let Some(y) = solve_for_y(function, x) {
-                if y >= -8.0 && y <= 8.0 {
-                    points.push((x, y));
-                }
+            if let Some(y) = solve_for_y(function, x)
+                && (-8.0..=8.0).contains(&y)
+            {
+                points.push((x, y));
             }
         }
         curves.push(Curve {
@@ -348,10 +371,83 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
         x_max: 6.0,
         y_min: -8.0,
         y_max: 8.0,
+        identity: false,
         caption: i18n::pick_str(
             lang,
             "نمودار · هر منحنی یک معادله است",
             "Graph · each curve is one equation",
+        )
+        .to_owned(),
+    })
+}
+
+// ----------------------------------------------------------- inverse plots ---
+
+/// Plot a function and, when the inverse tool solved it, its inverse `f⁻¹(x)`.
+///
+/// The original curve comes from the function definition (`f(x) = …`, `y = …`
+/// or a bare expression).  The inverse is drawn as the reflection of that very
+/// curve across `y = x`: reflecting the sampled points `(x, f(x))` to
+/// `(f(x), x)` yields the exact graph of the inverse, automatically keeping
+/// two-branch inverses, radical domains and vertical/horizontal asymptotes
+/// consistent with the original function.
+pub fn build_inverse(input: &str, has_inverse: bool, lang: Lang) -> Option<Plot> {
+    let (variable, original) = inverse::function_for_plot(input)?;
+
+    let samples = 480usize;
+    let half = 12.0_f64;
+    let mut original_points = Vec::with_capacity(samples + 1);
+    let mut reflected_points = Vec::new();
+    let mut extent = 4.0_f64;
+
+    for index in 0..=samples {
+        let x = -half + 2.0 * half * index as f64 / samples as f64;
+        let Some(y) = eval_named(&original, &variable, x, 0.0) else {
+            continue;
+        };
+        if y.abs() > 60.0 {
+            // Far outside any sensible window: keep the original point (the
+            // canvas clips it) but do not let it stretch the window.
+            original_points.push((x, y));
+            continue;
+        }
+        extent = extent.max(y.abs());
+        original_points.push((x, y));
+        if has_inverse {
+            reflected_points.push((y, x));
+        }
+    }
+
+    if original_points.is_empty() {
+        return None;
+    }
+
+    // A symmetric window keeps the mirror line `y = x` at 45 degrees.
+    let bound = extent.clamp(4.0, half);
+
+    let mut curves = vec![Curve {
+        points: original_points,
+        kind: CurveKind::Main,
+    }];
+    if has_inverse && !reflected_points.is_empty() {
+        curves.push(Curve {
+            points: reflected_points,
+            kind: CurveKind::Inverse,
+        });
+    }
+
+    Some(Plot {
+        curves,
+        marks: Vec::new(),
+        x_min: -bound,
+        x_max: bound,
+        y_min: -bound,
+        y_max: bound,
+        identity: true,
+        caption: i18n::pick_str(
+            lang,
+            "نمودار · تابع و وارون آن نسبت به خط y = x قرینه‌اند",
+            "Graph · the function and its inverse mirror across y = x",
         )
         .to_owned(),
     })
@@ -384,5 +480,82 @@ mod tests {
     #[test]
     fn ignores_plain_expressions() {
         assert!(build("2 + 3 * 4", Lang::En).is_none());
+    }
+
+    #[test]
+    fn plots_a_function_and_its_inverse() {
+        let plot = build_inverse("f(x) = 2x + 3", true, Lang::En).unwrap();
+        assert!(plot.identity);
+        assert_eq!(plot.curves.len(), 2);
+        assert_eq!(plot.curves[0].kind, CurveKind::Main);
+        assert_eq!(plot.curves[1].kind, CurveKind::Inverse);
+        assert!(!plot.curves[0].points.is_empty());
+        assert!(!plot.curves[1].points.is_empty());
+        // The inverse of 2x + 3 passes through (3, 0).
+        let point = plot.curves[1]
+            .points
+            .iter()
+            .min_by(|a, b| (a.0 - 3.0).abs().total_cmp(&(b.0 - 3.0).abs()))
+            .unwrap();
+        assert!((point.1 - 0.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn plots_both_branches_of_a_quadratic_inverse() {
+        let plot = build_inverse("f(x) = x^2 - 5x + 6", true, Lang::En).unwrap();
+        assert_eq!(plot.curves.len(), 2);
+        let inverse = &plot.curves[1].points;
+        assert!(!inverse.is_empty());
+        // The reflected parabola turns sideways: its tip is the vertex of the
+        // original parabola, (x, y) = (-1/4, 5/2).
+        let tip = inverse.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!((tip.0 + 0.25).abs() < 0.15, "{tip:?}");
+        assert!((tip.1 - 2.5).abs() < 0.15, "{tip:?}");
+        // Both branches exist: one above the vertex, one below it.
+        assert!(inverse.iter().any(|(_, y)| *y > 3.0));
+        assert!(inverse.iter().any(|(_, y)| *y < 0.0));
+    }
+
+    #[test]
+    fn plots_inverse_of_a_cube_root_branch() {
+        let plot = build_inverse("f(x) = x^3 + 1", true, Lang::En).unwrap();
+        assert_eq!(plot.curves.len(), 2);
+        // The inverse is ∛(x - 1), real for negative x too: it passes through
+        // (0, -1), the reflection of (-1, 0) on the original curve.
+        let point = plot.curves[1]
+            .points
+            .iter()
+            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+            .unwrap();
+        assert!((point.1 + 1.0).abs() < 0.1, "{point:?}");
+    }
+
+    #[test]
+    fn inverse_of_a_radical_keeps_only_the_valid_half() {
+        // f(x) = sqrt(x + 3) has range y >= 0, so its inverse x^2 - 3 is only
+        // defined for x >= 0: the left half of the parabola must not appear.
+        let plot = build_inverse("f(x) = sqrt(x + 3)", true, Lang::En).unwrap();
+        let inverse = &plot.curves[1].points;
+        assert!(!inverse.is_empty());
+        assert!(
+            inverse.iter().all(|(x, _)| *x >= -1e-9),
+            "inverse points must lie in x >= 0"
+        );
+        // And it starts at the reflection of the original start: (0, -3).
+        let start = inverse.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!((start.1 + 3.0).abs() < 0.05, "{start:?}");
+    }
+
+    #[test]
+    fn unsupported_inverse_draws_only_the_function() {
+        let plot = build_inverse("f(x) = x^5 + x", false, Lang::En).unwrap();
+        assert_eq!(plot.curves.len(), 1);
+        assert_eq!(plot.curves[0].kind, CurveKind::Main);
+    }
+
+    #[test]
+    fn plots_a_bare_function_expression() {
+        let plot = build_inverse("2x + 3", true, Lang::En).unwrap();
+        assert_eq!(plot.curves.len(), 2);
     }
 }

@@ -71,22 +71,22 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
-          NAME="calculatorcli-v${VERSION}-${{ matrix.name }}"
+          NAME="jabr-v${VERSION}-${{ matrix.name }}"
           mkdir -p staging artifacts
-          cp "target/${{ matrix.target }}/release/calculatorcli" staging/
+          cp "target/${{ matrix.target }}/release/jabr" staging/
           cp README.md README.en.md staging/
-          tar -czf "artifacts/${NAME}.tar.gz" -C staging calculatorcli README.md README.en.md
+          tar -czf "artifacts/${NAME}.tar.gz" -C staging jabr README.md README.en.md
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-          $name = "calculatorcli-v$version-${{ matrix.name }}"
+          $name = "jabr-v$version-${{ matrix.name }}"
           New-Item -ItemType Directory -Force -Path staging, artifacts | Out-Null
-          Copy-Item -Path "target/${{ matrix.target }}/release/calculatorcli.exe" -Destination staging/
+          Copy-Item -Path "target/${{ matrix.target }}/release/jabr.exe" -Destination staging/
           Copy-Item -Path README.md, README.en.md -Destination staging/
-          Compress-Archive -Path staging/calculatorcli.exe, staging/README.md, staging/README.en.md -DestinationPath "artifacts/$name.zip" -Force
+          Compress-Archive -Path staging/jabr.exe, staging/README.md, staging/README.en.md -DestinationPath "artifacts/$name.zip" -Force
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -119,21 +119,28 @@ jobs:
       - name: Prepare release notes
         run: |
           cat > notes.md <<'EOF'
-          ## calculatorcli __VER__
+          ## Jabr __VER__
 
           Native builds for Windows, macOS and Linux. These binaries are standalone: no Rust toolchain or extra runtime is required.
+
+          ### Highlights
+
+          - **Solve equation** — exact linear, quadratic, cubic, quartic and higher-degree equations, radical and rational equations, and linear systems, with step-by-step working and graphs.
+          - **Invert function** — exact inverses of linear, quadratic (two branches with domain and range), fractional, power, reciprocal-power, radical and degree-two rational functions.
+          - **Redesigned desktop UI** — a Solve / Invert mode switch, dedicated domain and range tiles, history tagged by mode, and a graph of a function with its inverse mirrored across `y = x`.
+          - Bilingual Persian (RTL) and English interface with embedded fonts; fully offline.
 
           ### Downloads
 
           | OS | Archive |
           | --- | --- |
-          | Windows 10/11 x64 | `calculatorcli-v__VER__-windows-x86_64.zip` |
-          | macOS Apple Silicon | `calculatorcli-v__VER__-macos-aarch64.tar.gz` |
-          | macOS Intel | `calculatorcli-v__VER__-macos-x86_64.tar.gz` |
-          | Linux x86_64 | `calculatorcli-v__VER__-linux-x86_64.tar.gz` |
-          | Linux aarch64 | `calculatorcli-v__VER__-linux-aarch64.tar.gz` |
+          | Windows 10/11 x64 | `jabr-v__VER__-windows-x86_64.zip` |
+          | macOS Apple Silicon | `jabr-v__VER__-macos-aarch64.tar.gz` |
+          | macOS Intel | `jabr-v__VER__-macos-x86_64.tar.gz` |
+          | Linux x86_64 | `jabr-v__VER__-linux-x86_64.tar.gz` |
+          | Linux aarch64 | `jabr-v__VER__-linux-aarch64.tar.gz` |
 
-          **Windows users:** extract the ZIP, then double-click `calculatorcli.exe`. If SmartScreen warns about an unsigned file, choose *More info → Run anyway*; verify the SHA-256 against `checksums.txt` with `Get-FileHash`. In PowerShell use `.\calculatorcli.exe --cli` (the `.\` prefix matters). Full setup and troubleshooting: [README (Persian)](https://github.com/amirHosseinM-7/calculatorcli/blob/__TAG__/README.md) · [English guide](https://github.com/amirHosseinM-7/calculatorcli/blob/__TAG__/README.en.md).
+          **Windows users:** extract the ZIP, then double-click `jabr.exe`. If SmartScreen warns about an unsigned file, choose *More info → Run anyway*; verify the SHA-256 against `checksums.txt` with `Get-FileHash`. In PowerShell run `.\jabr.exe` (the `.\` prefix matters). Full setup and troubleshooting: [README (Persian)](https://github.com/amirHosseinM-7/jabr/blob/__TAG__/README.md) · [English guide](https://github.com/amirHosseinM-7/jabr/blob/__TAG__/README.en.md).
 
           `checksums.txt` contains SHA-256 hashes for every archive.
           EOF
@@ -148,11 +155,11 @@ jobs:
             # release; reuse it instead of failing on a duplicate tag.
             gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
             gh release edit "$GITHUB_REF_NAME" \
-              --title "calculatorcli $GITHUB_REF_NAME" \
+              --title "Jabr $GITHUB_REF_NAME" \
               --notes-file notes.md
           else
             gh release create "$GITHUB_REF_NAME" artifacts/* \
-              --title "calculatorcli $GITHUB_REF_NAME" \
+              --title "Jabr $GITHUB_REF_NAME" \
               --notes-file notes.md \
               --verify-tag
           fi

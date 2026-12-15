@@ -10,6 +10,7 @@
 //! language.
 
 pub mod engine;
+pub mod inverse;
 pub mod math;
 pub mod numeric;
 pub mod parser;
@@ -121,6 +122,15 @@ impl SolveResponse {
 /// expression, answering in `lang`.  This function never panics on user input.
 pub fn solve(input: &str, lang: Lang) -> SolveResponse {
     i18n::with_lang(lang, || engine::solve(input))
+}
+
+/// Invert the function written in `input`, answering in `lang`.
+///
+/// Unlike [`solve`], the input is always treated as a function to invert, so a
+/// bare expression such as `2x + 3` is accepted as well as `f(x) = 2x + 3`,
+/// `y = 2x + 3` and `inverse(2x + 3)`.
+pub fn invert(input: &str, lang: Lang) -> SolveResponse {
+    i18n::with_lang(lang, || inverse::invert(input))
 }
 
 #[cfg(test)]

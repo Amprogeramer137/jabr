@@ -15,9 +15,9 @@ use super::{Assignment, SolutionSet, SolveResponse, Status, Step};
 use crate::tr;
 
 #[derive(Clone, Debug)]
-struct RatFunc {
-    num: Poly,
-    den: Poly,
+pub(super) struct RatFunc {
+    pub(super) num: Poly,
+    pub(super) den: Poly,
 }
 
 impl RatFunc {
@@ -212,14 +212,14 @@ struct Outcome {
 }
 
 #[derive(Clone, Debug)]
-struct Failure {
-    status: Status,
-    category: String,
-    headline: String,
-    message: String,
-    hint: Option<String>,
-    steps: Vec<Step>,
-    warnings: Vec<String>,
+pub(super) struct Failure {
+    pub(super) status: Status,
+    pub(super) category: String,
+    pub(super) headline: String,
+    pub(super) message: String,
+    pub(super) hint: Option<String>,
+    pub(super) steps: Vec<Step>,
+    pub(super) warnings: Vec<String>,
 }
 
 impl Failure {
@@ -291,6 +291,10 @@ impl Failure {
 }
 
 pub fn solve(input: &str) -> SolveResponse {
+    // `inverse(...)`, `f(x) = ...` and `y = expr(x)` belong to the inverse tool.
+    if super::inverse::is_inverse_request(input) {
+        return super::inverse::invert(input);
+    }
     let normalized = parser::normalize_input(input);
     let result = solve_inner(input, &normalized);
     match result {
@@ -540,7 +544,7 @@ fn solve_rational_equation(
             )
         };
         if !difference.den.is_constant() {
-            message.push_str(&tr!(
+            message.push_str(tr!(
                 fa: " مقادیر حذف‌شده جزء دامنهٔ تعریف نیستند.",
                 en: " The excluded values are not part of the domain."
             ));
@@ -560,12 +564,11 @@ fn solve_rational_equation(
                 true
             }
         });
-        if let Some((a, b)) = &solution.pair {
-            if denominator_zero_at_surd(&difference.den, a)
-                || denominator_zero_at_surd(&difference.den, b)
-            {
-                solution.pair = None;
-            }
+        if let Some((a, b)) = &solution.pair
+            && (denominator_zero_at_surd(&difference.den, a)
+                || denominator_zero_at_surd(&difference.den, b))
+        {
+            solution.pair = None;
         }
     }
 
@@ -723,10 +726,10 @@ fn real_denominator_roots(denominator: &Poly) -> Vec<String> {
             continue;
         };
         values.push(rational::approx_f64(value));
-        if let Some(surd) = entry.surd() {
-            if surd.is_rational() {
-                values.push(surd::format_single(surd).plain);
-            }
+        if let Some(surd) = entry.surd()
+            && surd.is_rational()
+        {
+            values.push(surd::format_single(surd).plain);
         }
     }
     values.sort();
@@ -756,7 +759,7 @@ fn evaluate_poly_f64(polynomial: &Poly, x: f64) -> f64 {
     value
 }
 
-fn to_ratfunc(expr: &Expr, variable: &str) -> Result<RatFunc, Failure> {
+pub(super) fn to_ratfunc(expr: &Expr, variable: &str) -> Result<RatFunc, Failure> {
     to_ratfunc_depth(expr, variable, 0)
 }
 
@@ -977,10 +980,10 @@ fn solve_polynomial(polynomial: &Poly, variable: &str) -> Result<PolySolution, F
 fn finish_solution(solution: &mut PolySolution, polynomial: &Poly, variable: &str) {
     solution.roots.sort_by(compare_roots);
     solution.roots = merge_roots(std::mem::take(&mut solution.roots));
-    if polynomial.degree().unwrap_or(0) >= 2 {
-        if let Some(step) = verification_step(polynomial, variable, &solution.roots) {
-            solution.steps.push(step);
-        }
+    if polynomial.degree().unwrap_or(0) >= 2
+        && let Some(step) = verification_step(polynomial, variable, &solution.roots)
+    {
+        solution.steps.push(step);
     }
 }
 
@@ -1131,17 +1134,16 @@ fn numeric_fallback(polynomial: &Poly, multiplicity: u32, variable: &str, out: &
     let mut recovered = 0usize;
     let mut approximate = 0usize;
     for value in values {
-        if value.is_real() {
-            if let Some(candidate) = numeric::snap_rational(value.re) {
-                if polynomial.eval(&candidate).is_zero() {
-                    out.roots.push(RootEntry::exact_repeated(
-                        Surd::rational(&candidate),
-                        multiplicity,
-                    ));
-                    recovered += 1;
-                    continue;
-                }
-            }
+        if value.is_real()
+            && let Some(candidate) = numeric::snap_rational(value.re)
+            && polynomial.eval(&candidate).is_zero()
+        {
+            out.roots.push(RootEntry::exact_repeated(
+                Surd::rational(&candidate),
+                multiplicity,
+            ));
+            recovered += 1;
+            continue;
         }
         out.roots.push(RootEntry::approximate(value, multiplicity));
         approximate += 1;
@@ -1607,10 +1609,10 @@ fn build_assignments(
     pair: Option<&(Surd, Surd)>,
     variable: &str,
 ) -> Vec<Assignment> {
-    if let Some((plus, minus)) = pair {
-        if let Some(assignment) = assignment_for_pair(plus, minus, variable) {
-            return vec![assignment];
-        }
+    if let Some((plus, minus)) = pair
+        && let Some(assignment) = assignment_for_pair(plus, minus, variable)
+    {
+        return vec![assignment];
     }
     roots
         .iter()
@@ -2574,13 +2576,7 @@ fn reduced_row_echelon(rows: &mut [Vec<Rat>]) -> Vec<Vec<Rat>> {
         if pivot_row >= row_count {
             break;
         }
-        let mut found = None;
-        for row in pivot_row..row_count {
-            if !rows[row][column].is_zero() {
-                found = Some(row);
-                break;
-            }
-        }
+        let found = (pivot_row..row_count).find(|&row| !rows[row][column].is_zero());
         let Some(found) = found else {
             continue;
         };

@@ -181,11 +181,11 @@ pub fn approx_f64(value: f64) -> String {
             s.push('0');
         }
         // Keep at least four digits after the decimal point for readability.
-        if let Some((_, frac)) = s.split_once('.') {
-            if frac.len() < 4 {
-                let missing = 4 - frac.len();
-                s.push_str(&"0".repeat(missing));
-            }
+        if let Some((_, frac)) = s.split_once('.')
+            && frac.len() < 4
+        {
+            let missing = 4 - frac.len();
+            s.push_str(&"0".repeat(missing));
         }
     }
     normalize_minus(s)
