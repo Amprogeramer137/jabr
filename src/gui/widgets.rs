@@ -472,7 +472,7 @@ pub(super) fn render_response<'a>(
 
     if assignments.is_empty() {
         panel = panel.push(fill(
-            prose(lang, response.headline.clone())
+            prose(lang, response.headline.as_str())
                 .size(24)
                 .color(if response.ok { TEXT } else { AMBER }),
         ));
@@ -509,19 +509,19 @@ pub(super) fn render_response<'a>(
             message_shown = true;
         }
         if !message_shown {
-            panel = panel.push(fill(prose(lang, message.clone()).size(14).color(DIM)));
+            panel = panel.push(fill(prose(lang, message.as_str()).size(14).color(DIM)));
         }
     }
 
     if let Some(hint) = &response.hint {
-        panel = panel.push(fill(prose(lang, hint.clone()).size(13).color(FAINT)));
+        panel = panel.push(fill(prose(lang, hint.as_str()).size(13).color(FAINT)));
     }
     for warning in &response.warnings {
         panel = panel.push(
             dir_row(
                 lang,
                 vec![
-                    fill(prose(lang, warning.clone()).size(13).color(AMBER)),
+                    fill(prose(lang, warning.as_str()).size(13).color(AMBER)),
                     tight_ui(lang, "!", 12.0, AMBER),
                 ],
             )
@@ -545,7 +545,7 @@ pub(super) fn render_response<'a>(
 fn answer_row<'a>(lang: Lang, assignment: &'a Assignment) -> Element<'a, Message> {
     let value = mathfmt::pretty(&assignment.plain);
     let display = if assignment.variable.is_empty() {
-        value.clone()
+        value
     } else {
         format!("{} = {}", mathfmt::pretty(&assignment.variable), value)
     };
@@ -726,7 +726,7 @@ fn steps_panel<'a>(
     .width(Length::Fill);
 
     if let Some(plot) = plot {
-        list = list.push(plot_panel(lang, plot.clone()));
+        list = list.push(plot_panel(lang, plot));
     }
 
     for (index, step) in response.steps.iter().enumerate() {

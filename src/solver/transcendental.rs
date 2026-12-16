@@ -107,11 +107,7 @@ fn const_rat(expr: &Expr) -> Option<Rat> {
     parser::eval_constant(expr).ok()
 }
 
-pub(super) fn eval_constant_f64(expr: &Expr) -> Option<f64> {
-    const_f64(expr)
-}
-
-fn const_f64(expr: &Expr) -> Option<f64> {
+pub(super) fn const_f64(expr: &Expr) -> Option<f64> {
     let value = match expr {
         Expr::Num(value) => rational::to_f64(value),
         Expr::Const(c) => c.value(),

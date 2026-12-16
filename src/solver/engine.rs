@@ -401,7 +401,7 @@ fn solve_expression(statement: &str, normalized: &str) -> Result<Outcome, Failur
         ));
     }
     if expr.contains_transcendental() {
-        let value = super::transcendental::eval_constant_f64(&expr).ok_or_else(|| {
+        let value = super::transcendental::const_f64(&expr).ok_or_else(|| {
             Failure::error(
                 tr!(
                     fa: "این عبارت عددی تعریف‌نشده است.",
@@ -534,7 +534,7 @@ fn solve_single_equation(left: &str, right: &str, normalized: &str) -> Result<Ou
 
 fn solve_constant_equation(lhs: &Expr, rhs: &Expr, _normalized: &str) -> Result<Outcome, Failure> {
     if lhs.contains_transcendental() || rhs.contains_transcendental() {
-        let left = super::transcendental::eval_constant_f64(lhs).ok_or_else(|| {
+        let left = super::transcendental::const_f64(lhs).ok_or_else(|| {
             Failure::error(
                 tr!(
                     fa: "این عبارت عددی تعریف‌نشده است.",
@@ -543,7 +543,7 @@ fn solve_constant_equation(lhs: &Expr, rhs: &Expr, _normalized: &str) -> Result<
                 None,
             )
         })?;
-        let right = super::transcendental::eval_constant_f64(rhs).ok_or_else(|| {
+        let right = super::transcendental::const_f64(rhs).ok_or_else(|| {
             Failure::error(
                 tr!(
                     fa: "این عبارت عددی تعریف‌نشده است.",

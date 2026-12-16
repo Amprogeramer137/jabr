@@ -230,7 +230,12 @@ fn find_roots(f: &Expr, hints: &[f64]) -> Vec<f64> {
         .filter(|x| x.is_finite() && x.abs() < 1e9)
         .collect();
     scan_roots(f, -24.0, 24.0, 0.05, &mut roots);
-    scan_roots(f, -200.0, 200.0, 0.5, &mut roots);
+    // A wide, coarse pass catches far-away roots when no exact hint is known
+    // (for example a bare expression passed straight to `build`).  With hints
+    // the window is already anchored, so the extra scan would be wasted work.
+    if hints.is_empty() {
+        scan_roots(f, -200.0, 200.0, 1.0, &mut roots);
+    }
     roots.sort_by(|a, b| a.total_cmp(b));
     roots.dedup_by(|a, b| (*a - *b).abs() <= 1e-5 * (1.0 + a.abs().max(b.abs())));
     roots.truncate(256);
@@ -405,26 +410,60 @@ fn single(left: &Expr, right: &Expr, hints: &[f64], lang: Lang) -> Option<Plot> 
 
 // ----------------------------------------------------------------- system ---
 
-/// Values of y for an expression that is affine in y: `f(x, y) = A(x)y+B(x)`.
-fn affine_y_values(f: &Expr, xs: &[f64]) -> Option<Vec<Option<f64>>> {
-    let mut values = Vec::with_capacity(xs.len());
-    for &x in xs {
-        let f0 = eval(f, x, 0.0)?;
-        let f1 = eval(f, x, 1.0)?;
-        let minus = eval(f, x, -1.0)?;
-        let twice = eval(f, x, 2.0)?;
-        let a = f1 - f0;
-        let tolerance = 1e-7 * (1.0 + f0.abs() + a.abs());
-        if (minus - (f0 - a)).abs() > tolerance || (twice - (f0 + 2.0 * a)).abs() > tolerance {
-            return None;
-        }
-        if a.abs() < 1e-12 {
-            values.push(None);
+/// Roots in y when `f(x, y)` is a polynomial of degree at most two in `y`.
+///
+/// Most textbook systems (`x^2 + y^2 = 25`, `y = x^2`, circles, parabolas and
+/// lines) are covered here.  A handful of samples in y fit `a y^2 + b y + c`
+/// and verify it at extra points, so these curves are drawn exactly without
+/// scanning the whole vertical line.
+fn poly_y_roots(f: &Expr, x: f64) -> Option<Vec<f64>> {
+    let v0 = eval(f, x, 0.0)?;
+    let vm1 = eval(f, x, -1.0)?;
+    let v1 = eval(f, x, 1.0)?;
+    let v2 = eval(f, x, 2.0)?;
+
+    // Affine first: three points decide, one more verifies.
+    let slope = v1 - v0;
+    let linear_tolerance = 1e-7 * (1.0 + v0.abs() + slope.abs());
+    if (vm1 - (v0 - slope)).abs() <= linear_tolerance
+        && (v2 - (v0 + 2.0 * slope)).abs() <= linear_tolerance
+    {
+        let roots = if slope.abs() < 1e-12 {
+            Vec::new()
         } else {
-            values.push(Some(-f0 / a));
-        }
+            vec![-v0 / slope]
+        };
+        return Some(roots);
     }
-    Some(values)
+
+    // Quadratic: fit from y = -1, 0, 1 and verify at y = 2, 3.
+    let c = v0;
+    let a = (v1 + vm1) / 2.0 - c;
+    let b = (v1 - vm1) / 2.0;
+    let tolerance = 1e-7 * (1.0 + c.abs() + a.abs() + b.abs());
+    let v3 = eval(f, x, 3.0)?;
+    if (v2 - (4.0 * a + 2.0 * b + c)).abs() > tolerance
+        || (v3 - (9.0 * a + 3.0 * b + c)).abs() > tolerance
+    {
+        return None;
+    }
+
+    let mut roots = Vec::new();
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant > 1e-12 * (1.0 + (b * b).abs() + (4.0 * a * c).abs()) {
+        let sqrt = discriminant.sqrt();
+        roots.push((-b - sqrt) / (2.0 * a));
+        roots.push((-b + sqrt) / (2.0 * a));
+    } else if discriminant >= 0.0 {
+        roots.push(-b / (2.0 * a));
+    }
+    // The fitted polynomial can agree with a non-polynomial at the sample
+    // points; keep only roots that really satisfy the original equation.
+    let scale = 1.0 + c.abs() + a.abs() + b.abs();
+    roots.retain(|y| eval(f, x, *y).is_some_and(|value| value.abs() <= 1e-5 * scale));
+    roots.sort_by(|a, b| a.total_cmp(b));
+    roots.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    Some(roots)
 }
 
 fn bisect_y(f: &Expr, x: f64, mut low: f64, mut high: f64) -> f64 {
@@ -485,7 +524,8 @@ fn branch_curves(samples: &[(f64, Vec<f64>)], kind: CurveKind, step: f64) -> Vec
     /// Points, segment breaks and the x of the last sample.
     type Branch = (Vec<(f64, f64)>, Vec<usize>, f64);
     let mut branches: Vec<Branch> = Vec::new();
-    let mut active: Vec<(usize, f64, f64)> = Vec::new();
+    // (branch index, y of the previous column)
+    let mut active: Vec<(usize, f64)> = Vec::new();
 
     for (x, ys) in samples {
         let mut next_active = Vec::new();
@@ -494,17 +534,17 @@ fn branch_curves(samples: &[(f64, Vec<f64>)], kind: CurveKind, step: f64) -> Vec
             let best = available
                 .iter()
                 .enumerate()
-                .min_by(|(_, a), (_, b)| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))
-                .filter(|(_, (_, last_y, _))| (last_y - y).abs() <= 1.5);
-            let (index, _, last_x) = match best {
-                Some((position, &(index, _, last_x))) => {
+                .filter(|(_, (_, last_y))| (last_y - y).abs() <= 1.5)
+                .min_by(|(_, (_, a)), (_, (_, b))| (a - y).abs().total_cmp(&(b - y).abs()));
+            let index = match best {
+                Some((position, &(index, _))) => {
                     available.remove(position);
-                    (index, y, last_x)
+                    index
                 }
                 None => {
                     let index = branches.len();
                     branches.push((Vec::new(), Vec::new(), *x));
-                    (index, y, *x)
+                    index
                 }
             };
             let (points, breaks, previous_x) = &mut branches[index];
@@ -513,8 +553,7 @@ fn branch_curves(samples: &[(f64, Vec<f64>)], kind: CurveKind, step: f64) -> Vec
             }
             points.push((*x, y));
             *previous_x = *x;
-            next_active.push((index, y, *x));
-            let _ = last_x;
+            next_active.push((index, y));
         }
         active = next_active;
     }
@@ -551,19 +590,41 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
         } else {
             CurveKind::Other
         };
-        if let Some(values) = affine_y_values(function, &xs) {
-            let curve = make_curve(&xs, &values, kind);
-            equation_curves.push(if curve.points.is_empty() {
-                Vec::new()
+        let mut columns: Vec<(f64, Vec<f64>)> = Vec::with_capacity(xs.len());
+        let mut closed_form = true;
+        for &x in &xs {
+            match poly_y_roots(function, x) {
+                Some(roots) => columns.push((x, roots)),
+                None => {
+                    closed_form = false;
+                    break;
+                }
+            }
+        }
+        if closed_form {
+            // One root per column is an ordinary curve (lines, most
+            // functions of x); skip branch matching entirely.
+            if columns.iter().all(|(_, roots)| roots.len() <= 1) {
+                let values: Vec<Option<f64>> = columns
+                    .iter()
+                    .map(|(_, roots)| roots.first().copied())
+                    .collect();
+                let curve = make_curve(&xs, &values, kind);
+                equation_curves.push(if curve.points.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![curve]
+                });
             } else {
-                vec![curve]
-            });
+                equation_curves.push(branch_curves(&columns, kind, step));
+            }
             continue;
         }
-        let mut columns = Vec::with_capacity(xs.len());
-        for &x in &xs {
-            columns.push((x, roots_in_y(function, x, -20.0, 20.0)));
-        }
+        // Functions such as sin(y) or y^3 need a real root search.
+        let columns: Vec<(f64, Vec<f64>)> = xs
+            .iter()
+            .map(|&x| (x, roots_in_y(function, x, -20.0, 20.0)))
+            .collect();
         equation_curves.push(branch_curves(&columns, kind, step));
     }
 

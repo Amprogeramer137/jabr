@@ -13,8 +13,8 @@ use iced::{Alignment, Element, Length, Point, Rectangle, Theme, mouse};
 
 // ------------------------------------------------------------------- plot ---
 
-pub(super) fn plot_panel<'a>(lang: Lang, plot: Plot) -> Element<'a, Message> {
-    let caption = fill(label(lang, plot.caption.clone()).size(10).color(FAINT));
+pub(super) fn plot_panel<'a>(lang: Lang, plot: &'a Plot) -> Element<'a, Message> {
+    let caption = fill(label(lang, plot.caption.as_str()).size(10).color(FAINT));
 
     // Inverse plots get a legend: function, inverse branch(es) and y = x.
     let legend: Option<Row<'a, Message>> = if plot.identity {
@@ -114,14 +114,14 @@ fn tick_label(value: f64, step: f64) -> String {
 }
 
 /// A compact axes-and-curves drawing of the current equation or function.
-struct PlotCanvas {
-    plot: Plot,
+struct PlotCanvas<'a> {
+    plot: &'a Plot,
 }
 
 /// Cursor position while hovering, so the canvas can draw a readout.
 type HoverState = Option<Point>;
 
-impl canvas::Program<Message> for PlotCanvas {
+impl<'a> canvas::Program<Message> for PlotCanvas<'a> {
     type State = HoverState;
 
     fn update(
@@ -162,7 +162,7 @@ impl canvas::Program<Message> for PlotCanvas {
         let bottom = 22.0_f64;
         let width = (frame.width() as f64 - left - right).max(1.0);
         let height = (frame.height() as f64 - top - bottom).max(1.0);
-        let plot = &self.plot;
+        let plot = self.plot;
 
         let to_x = |value: f64| left + (value - plot.x_min) / (plot.x_max - plot.x_min) * width;
         let to_y =
