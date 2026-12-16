@@ -21,42 +21,42 @@ pub(super) struct RatFunc {
 }
 
 impl RatFunc {
-    fn constant(value: Rat) -> Self {
+    pub(super) fn constant(value: Rat) -> Self {
         Self {
             num: Poly::constant(value),
             den: Poly::constant(rational::one()),
         }
     }
 
-    fn variable() -> Self {
+    pub(super) fn variable() -> Self {
         Self {
             num: Poly::variable(),
             den: Poly::constant(rational::one()),
         }
     }
 
-    fn add(&self, other: &RatFunc) -> Self {
+    pub(super) fn add(&self, other: &RatFunc) -> Self {
         Self {
             num: self.num.mul(&other.den).add(&other.num.mul(&self.den)),
             den: self.den.mul(&other.den),
         }
     }
 
-    fn sub(&self, other: &RatFunc) -> Self {
+    pub(super) fn sub(&self, other: &RatFunc) -> Self {
         Self {
             num: self.num.mul(&other.den).sub(&other.num.mul(&self.den)),
             den: self.den.mul(&other.den),
         }
     }
 
-    fn mul(&self, other: &RatFunc) -> Self {
+    pub(super) fn mul(&self, other: &RatFunc) -> Self {
         Self {
             num: self.num.mul(&other.num),
             den: self.den.mul(&other.den),
         }
     }
 
-    fn div(&self, other: &RatFunc) -> Result<Self, Failure> {
+    pub(super) fn div(&self, other: &RatFunc) -> Result<Self, Failure> {
         if other.num.is_zero() {
             return Err(Failure::error(
                 "Division by zero makes this expression undefined.",
@@ -69,14 +69,14 @@ impl RatFunc {
         })
     }
 
-    fn neg(&self) -> Self {
+    pub(super) fn neg(&self) -> Self {
         Self {
             num: self.num.neg(),
             den: self.den.clone(),
         }
     }
 
-    fn pow(&self, exponent: i32) -> Result<Self, Failure> {
+    pub(super) fn pow(&self, exponent: i32) -> Result<Self, Failure> {
         if exponent == 0 {
             return Ok(RatFunc::constant(rational::one()));
         }
@@ -103,15 +103,15 @@ impl RatFunc {
 /// A root is either exact (a quadratic surd, possibly imaginary) or the result
 /// of the numeric fallback for a factor with no closed form.
 #[derive(Clone, Debug)]
-enum RootValue {
+pub(super) enum RootValue {
     Exact(Surd),
     Numeric(Complex),
 }
 
 #[derive(Clone, Debug)]
-struct RootEntry {
-    value: RootValue,
-    multiplicity: u32,
+pub(super) struct RootEntry {
+    pub(super) value: RootValue,
+    pub(super) multiplicity: u32,
 }
 
 impl RootEntry {
@@ -137,34 +137,41 @@ impl RootEntry {
     }
 
     /// `(real, imaginary)` parts, exact where possible.
-    fn parts(&self) -> (f64, f64) {
+    pub(super) fn parts(&self) -> (f64, f64) {
         match &self.value {
-            RootValue::Exact(surd) => surd.approx_parts(1),
+            RootValue::Exact(surd) => {
+                let (real, radical) = surd.approx_parts(1);
+                if surd.imag {
+                    (real, radical)
+                } else {
+                    (real + radical, 0.0)
+                }
+            }
             RootValue::Numeric(value) => (value.re, value.im),
         }
     }
 
-    fn real_value(&self) -> Option<f64> {
+    pub(super) fn real_value(&self) -> Option<f64> {
         let (re, im) = self.parts();
         if im.abs() < 1e-9 { Some(re) } else { None }
     }
 
-    fn is_exact(&self) -> bool {
+    pub(super) fn is_exact(&self) -> bool {
         matches!(self.value, RootValue::Exact(_))
     }
 
-    fn is_complex(&self) -> bool {
+    pub(super) fn is_complex(&self) -> bool {
         self.parts().1.abs() >= 1e-9
     }
 
-    fn surd(&self) -> Option<&Surd> {
+    pub(super) fn surd(&self) -> Option<&Surd> {
         match &self.value {
             RootValue::Exact(surd) => Some(surd),
             RootValue::Numeric(_) => None,
         }
     }
 
-    fn plain(&self) -> String {
+    pub(super) fn plain(&self) -> String {
         match &self.value {
             RootValue::Exact(surd) => surd::format_single(surd).plain,
             RootValue::Numeric(value) => numeric::format(*value),
@@ -184,31 +191,31 @@ impl RootEntry {
 }
 
 #[derive(Clone, Debug, Default)]
-struct PolySolution {
-    roots: Vec<RootEntry>,
-    pair: Option<(Surd, Surd)>,
-    steps: Vec<Step>,
-    complete: bool,
+pub(super) struct PolySolution {
+    pub(super) roots: Vec<RootEntry>,
+    pub(super) pair: Option<(Surd, Surd)>,
+    pub(super) steps: Vec<Step>,
+    pub(super) complete: bool,
     /// At least one root came from the numeric fallback.
-    approximate: bool,
-    warnings: Vec<String>,
-    no_solution: bool,
-    infinite: bool,
+    pub(super) approximate: bool,
+    pub(super) warnings: Vec<String>,
+    pub(super) no_solution: bool,
+    pub(super) infinite: bool,
 }
 
 #[derive(Clone, Debug)]
-struct Outcome {
-    category: String,
-    status: Status,
-    headline: String,
-    message: Option<String>,
-    hint: Option<String>,
-    complex: bool,
-    approximate: bool,
-    solutions: Vec<SolutionSet>,
-    steps: Vec<Step>,
-    warnings: Vec<String>,
-    normalized: Option<String>,
+pub(super) struct Outcome {
+    pub(super) category: String,
+    pub(super) status: Status,
+    pub(super) headline: String,
+    pub(super) message: Option<String>,
+    pub(super) hint: Option<String>,
+    pub(super) complex: bool,
+    pub(super) approximate: bool,
+    pub(super) solutions: Vec<SolutionSet>,
+    pub(super) steps: Vec<Step>,
+    pub(super) warnings: Vec<String>,
+    pub(super) normalized: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -223,7 +230,7 @@ pub(super) struct Failure {
 }
 
 impl Failure {
-    fn error(message: impl Into<String>, hint: Option<&str>) -> Self {
+    pub(super) fn error(message: impl Into<String>, hint: Option<&str>) -> Self {
         Self {
             status: Status::Error,
             category: tr!(fa: "خطای ورودی", en: "Input error").to_string(),
@@ -236,7 +243,7 @@ impl Failure {
         }
     }
 
-    fn unsupported(message: impl Into<String>, hint: impl Into<String>) -> Self {
+    pub(super) fn unsupported(message: impl Into<String>, hint: impl Into<String>) -> Self {
         Self {
             status: Status::Unsupported,
             category: tr!(fa: "معادلهٔ پشتیبانی‌نشده", en: "Unsupported equation").to_string(),
@@ -250,7 +257,7 @@ impl Failure {
         }
     }
 
-    fn no_solution(message: impl Into<String>) -> Self {
+    pub(super) fn no_solution(message: impl Into<String>) -> Self {
         Self {
             status: Status::NoSolution,
             category: tr!(fa: "معادله", en: "Equation").to_string(),
@@ -262,7 +269,7 @@ impl Failure {
         }
     }
 
-    fn infinite(message: impl Into<String>) -> Self {
+    pub(super) fn infinite(message: impl Into<String>) -> Self {
         Self {
             status: Status::Infinite,
             category: tr!(fa: "معادله", en: "Equation").to_string(),
@@ -274,17 +281,17 @@ impl Failure {
         }
     }
 
-    fn with_steps(mut self, steps: Vec<Step>) -> Self {
+    pub(super) fn with_steps(mut self, steps: Vec<Step>) -> Self {
         self.steps = steps;
         self
     }
 
-    fn with_category(mut self, category: impl Into<String>) -> Self {
+    pub(super) fn with_category(mut self, category: impl Into<String>) -> Self {
         self.category = category.into();
         self
     }
 
-    fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+    pub(super) fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         self.warnings = warnings;
         self
     }
@@ -393,6 +400,60 @@ fn solve_expression(statement: &str, normalized: &str) -> Result<Outcome, Failur
             )),
         ));
     }
+    if expr.contains_transcendental() {
+        let value = super::transcendental::eval_constant_f64(&expr).ok_or_else(|| {
+            Failure::error(
+                tr!(
+                    fa: "این عبارت عددی تعریف‌نشده است.",
+                    en: "This numeric expression is undefined."
+                ),
+                None,
+            )
+        })?;
+        let plain = super::transcendental::fmt_f64(value);
+        return Ok(Outcome {
+            category: tr!(fa: "عبارت", en: "Expression").to_string(),
+            status: Status::Solved,
+            headline: tr!(fa: "مقدار تقریبی", en: "Approximate value").to_string(),
+            message: Some(
+                tr!(
+                    fa: "این عبارت شامل π، e یا یک تابع غیرجبری است و به‌صورت عددی محاسبه شده است.",
+                    en: "This expression contains π, e or a transcendental function and was evaluated numerically."
+                )
+                .to_string(),
+            ),
+            hint: None,
+            complex: false,
+            approximate: true,
+            solutions: vec![SolutionSet {
+                assignments: vec![Assignment {
+                    variable: String::new(),
+                    exact: math::number(&plain),
+                    plain: plain.clone(),
+                    latex: plain.clone(),
+                    approx: Vec::new(),
+                    complex: false,
+                    approximate: true,
+                    numeric: Some(value),
+                    multiplicity: None,
+                }],
+            }],
+            steps: vec![
+                Step::new(tr!(
+                    fa: "محاسبهٔ عددی",
+                    en: "Evaluate numerically"
+                ))
+                .detail(tr!(
+                    fa: "مقدار توابع مثلثاتی، لگاریتمی و نمایی با دقت بالا محاسبه و گرد شده است.",
+                    en: "The trigonometric, logarithmic or exponential value was computed with high precision and rounded."
+                ))
+                .math(math::number(&plain), plain),
+            ],
+            warnings: Vec::new(),
+            normalized: normalized_text(normalized),
+        });
+    }
+
     let value = parser::eval_constant(&expr).map_err(parse_failure)?;
     let formatted = surd::format_rational(&value);
     let step_math = math::rational(&value);
@@ -413,6 +474,7 @@ fn solve_expression(statement: &str, normalized: &str) -> Result<Outcome, Failur
                 approx: Vec::new(),
                 complex: false,
                 approximate: false,
+                numeric: rational::to_f64(&value).into(),
                 multiplicity: None,
             }],
         }],
@@ -460,6 +522,9 @@ fn solve_single_equation(left: &str, right: &str, normalized: &str) -> Result<Ou
     }
     let variable = variables.iter().next().unwrap().clone();
 
+    if lhs.contains_transcendental() || rhs.contains_transcendental() {
+        return super::transcendental::solve(&lhs, &rhs, &variable, normalized);
+    }
     if lhs.contains_sqrt() || rhs.contains_sqrt() {
         return solve_radical_equation(lhs, rhs, &variable, normalized);
     }
@@ -468,6 +533,40 @@ fn solve_single_equation(left: &str, right: &str, normalized: &str) -> Result<Ou
 }
 
 fn solve_constant_equation(lhs: &Expr, rhs: &Expr, _normalized: &str) -> Result<Outcome, Failure> {
+    if lhs.contains_transcendental() || rhs.contains_transcendental() {
+        let left = super::transcendental::eval_constant_f64(lhs).ok_or_else(|| {
+            Failure::error(
+                tr!(
+                    fa: "این عبارت عددی تعریف‌نشده است.",
+                    en: "This numeric expression is undefined."
+                ),
+                None,
+            )
+        })?;
+        let right = super::transcendental::eval_constant_f64(rhs).ok_or_else(|| {
+            Failure::error(
+                tr!(
+                    fa: "این عبارت عددی تعریف‌نشده است.",
+                    en: "This numeric expression is undefined."
+                ),
+                None,
+            )
+        })?;
+        let scale = left.abs().max(right.abs()).max(1.0);
+        return if (left - right).abs() <= 1e-9 * scale {
+            Err(Failure::infinite(tr!(
+                fa: "دو طرف به یک مقدار یکسان می‌رسند؛ این گزاره درست است و متغیری برای حل وجود ندارد.",
+                en: "Both sides evaluate to the same value. This statement is true, and there is no variable to solve for."
+            ))
+            .with_category(tr!(fa: "معادلهٔ ثابت", en: "Constant equation")))
+        } else {
+            Err(Failure::no_solution(tr!(
+                fa: "دو طرف برابر نیستند و متغیری برای حل وجود ندارد.",
+                en: "The two sides are not equal, and there is no variable to solve for."
+            ))
+            .with_category(tr!(fa: "معادلهٔ ثابت", en: "Constant equation")))
+        };
+    }
     let left = parser::eval_constant(lhs).map_err(parse_failure)?;
     let right = parser::eval_constant(rhs).map_err(parse_failure)?;
     if left == right {
@@ -778,6 +877,26 @@ fn to_ratfunc_depth(expr: &Expr, variable: &str, depth: u32) -> Result<RatFunc, 
     }
     match expr {
         Expr::Num(value) => Ok(RatFunc::constant(value.clone())),
+        Expr::Const(c) => Err(Failure::unsupported(
+            tr!(
+                fa: format!("ثابت {} در این شکل جبری پشتیبانی نمی‌شود.", c.symbol()),
+                en: format!("The constant {} is not supported in this algebraic form.", c.symbol())
+            ),
+            tr!(
+                fa: "معادله‌های نمایی و لگاریتمی شامل e یا π با روش‌های مخصوص خودشان حل می‌شوند.",
+                en: "Exponential and logarithmic equations containing e or π are solved by their own methods."
+            ),
+        )),
+        Expr::Func(func, _) => Err(Failure::unsupported(
+            tr!(
+                fa: format!("تابع {} در این شکل جبری پشتیبانی نمی‌شود.", func.name()),
+                en: format!("The function {} is not supported in this algebraic form.", func.name())
+            ),
+            tr!(
+                fa: "معادله‌های لگاریتمی، نمایی و مثلثاتی مسیر حل جداگانه دارند.",
+                en: "Logarithmic, exponential and trigonometric equations are handled by a dedicated solver."
+            ),
+        )),
         Expr::Var(name) => {
             if name == variable {
                 Ok(RatFunc::variable())
@@ -925,7 +1044,7 @@ fn to_ratfunc_depth(expr: &Expr, variable: &str, depth: u32) -> Result<RatFunc, 
     }
 }
 
-fn solve_polynomial(polynomial: &Poly, variable: &str) -> Result<PolySolution, Failure> {
+pub(super) fn solve_polynomial(polynomial: &Poly, variable: &str) -> Result<PolySolution, Failure> {
     let mut solution = PolySolution {
         complete: true,
         ..PolySolution::default()
@@ -1604,7 +1723,7 @@ fn merge_roots(roots: Vec<RootEntry>) -> Vec<RootEntry> {
     merged
 }
 
-fn build_assignments(
+pub(super) fn build_assignments(
     roots: &[RootEntry],
     pair: Option<&(Surd, Surd)>,
     variable: &str,
@@ -1642,6 +1761,7 @@ fn assignment_for_root(entry: &RootEntry, variable: &str) -> Assignment {
                 approx,
                 complex: surd.imag,
                 approximate: false,
+                numeric: surd::numeric_value(surd),
                 multiplicity,
             }
         }
@@ -1653,6 +1773,7 @@ fn assignment_for_root(entry: &RootEntry, variable: &str) -> Assignment {
             approx: Vec::new(),
             complex: !value.is_real(),
             approximate: true,
+            numeric: value.is_real().then_some(value.re),
             multiplicity,
         },
     }
@@ -1681,6 +1802,7 @@ fn assignment_for_pair(plus: &Surd, minus: &Surd, variable: &str) -> Option<Assi
                 approx: Vec::new(),
                 complex: false,
                 approximate: false,
+                numeric: None,
                 multiplicity: None,
             });
         }
@@ -1695,6 +1817,7 @@ fn assignment_for_pair(plus: &Surd, minus: &Surd, variable: &str) -> Option<Assi
         approx: surd::approx_pair(plus, minus),
         complex: plus.imag,
         approximate: false,
+        numeric: None,
         multiplicity: None,
     })
 }
@@ -2055,9 +2178,11 @@ fn split_radical(expr: &Expr) -> Option<(Rat, Expr)> {
     }
 }
 
-fn evaluate_expr_real(expr: &Expr, x: f64, variable: &str) -> Option<f64> {
+pub(super) fn evaluate_expr_real(expr: &Expr, x: f64, variable: &str) -> Option<f64> {
     match expr {
         Expr::Num(value) => Some(rational::to_f64(value)),
+        Expr::Const(c) => Some(c.value()),
+        Expr::Func(func, inner) => func.eval(evaluate_expr_real(inner, x, variable)?),
         Expr::Var(name) => {
             if name == variable {
                 Some(x)
@@ -2158,6 +2283,26 @@ impl LinearForm {
 fn linearize(expr: &Expr) -> Result<LinearForm, Failure> {
     match expr {
         Expr::Num(value) => Ok(LinearForm::constant(value.clone())),
+        Expr::Const(c) => Err(Failure::unsupported(
+            tr!(
+                fa: format!("ثابت {} در دستگاه خطی پشتیبانی نمی‌شود.", c.symbol()),
+                en: format!("The constant {} is not supported in a linear system.", c.symbol())
+            ),
+            tr!(
+                fa: "دستگاه‌های خطی باید فقط ضریب‌های گویا داشته باشند.",
+                en: "Linear systems must have rational coefficients."
+            ),
+        )),
+        Expr::Func(func, _) => Err(Failure::unsupported(
+            tr!(
+                fa: format!("تابع {} در دستگاه خطی پشتیبانی نمی‌شود.", func.name()),
+                en: format!("The function {} is not supported in a linear system.", func.name())
+            ),
+            tr!(
+                fa: "دستگاه‌های این نسخه باید تنها جمله‌های خطی داشته باشند.",
+                en: "Systems in this version must contain only linear terms."
+            ),
+        )),
         Expr::Var(name) => {
             let mut form = LinearForm::default();
             form.coefficients.insert(name.clone(), rational::one());
@@ -2541,6 +2686,7 @@ fn solve_system(statements: &[String], normalized: &str) -> Result<Outcome, Fail
                 approx: Vec::new(),
                 complex: false,
                 approximate: false,
+                numeric: rational::to_f64(value).into(),
                 multiplicity: None,
             }
         })
@@ -2633,6 +2779,8 @@ fn format_matrix(rows: &[Vec<Rat>], variables: &[String]) -> String {
 fn format_expr_plain(expr: &Expr) -> String {
     match expr {
         Expr::Num(value) => rational::plain(value),
+        Expr::Const(c) => c.symbol().to_string(),
+        Expr::Func(func, inner) => format!("{}({})", func.name(), format_expr_plain(inner)),
         Expr::Var(name) => name.clone(),
         Expr::Neg(inner) => format!("-{}", format_expr_plain(inner)),
         Expr::Add(items) => items

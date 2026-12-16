@@ -139,6 +139,7 @@ enum Message {
     Insert(&'static str),
     Copy(String),
     FontLoaded,
+    Hover,
     Capture,
     Captured(Option<iced::window::Screenshot>),
 }
@@ -250,6 +251,9 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
         Message::Insert(token) => app.input.push_str(token),
         Message::Copy(value) => return clipboard::write(value),
         Message::FontLoaded => {}
+        // The canvas keeps its own hover state; this message only asks for a
+        // redraw so the crosshair follows the cursor.
+        Message::Hover => {}
         Message::Capture => {
             app.frames += 1;
             if app.captured || app.frames < 140 {
@@ -330,7 +334,15 @@ fn run_current(app: &mut CalculatorApp) {
         let has_inverse = response.status == Status::Solved;
         plot::build_inverse(&input, has_inverse, app.lang)
     } else {
-        plot::build(&input, app.lang)
+        // Real roots guide the viewport, so `log(x) = 5` is framed around 100000
+        // instead of the default window.
+        let hints: Vec<f64> = response
+            .solutions
+            .iter()
+            .flat_map(|set| set.assignments.iter())
+            .filter_map(|assignment| assignment.numeric)
+            .collect();
+        plot::build_with_hints(&input, &hints, app.lang)
     };
     let summary = solution_summary(&response);
     let solved = response.status == Status::Solved;

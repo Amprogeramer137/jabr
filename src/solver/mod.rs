@@ -17,6 +17,7 @@ pub mod parser;
 pub mod poly;
 pub mod rational;
 pub mod surd;
+pub mod transcendental;
 
 use crate::i18n::{self, Lang};
 use math::MathNode;
@@ -82,6 +83,9 @@ pub struct Assignment {
     pub complex: bool,
     /// True when the value could only be found numerically.
     pub approximate: bool,
+    /// The real numeric value, when the assignment is a single real number.
+    /// Used by the graph to centre the viewport on the actual solutions.
+    pub numeric: Option<f64>,
     pub multiplicity: Option<u32>,
 }
 

@@ -359,7 +359,7 @@ fn division_by_zero_is_reported() {
 
 #[test]
 fn unsupported_functions_are_reported() {
-    let response = run("sin(x) = 0");
+    let response = run("sinh(x) = 0");
     assert_eq!(response.status, Status::Error);
     assert!(
         response
@@ -369,6 +369,85 @@ fn unsupported_functions_are_reported() {
             .to_lowercase()
             .contains("not supported")
     );
+}
+
+#[test]
+fn logarithmic_equations_are_solved() {
+    assert_eq!(plains(&assert_solved("log(x) = 2")), vec!["100"]);
+    assert_eq!(plains(&assert_solved("ln(x) = -1")), vec!["1/e"]);
+    assert_eq!(
+        plains(&assert_solved("ln(x) + ln(x - 1) = ln(2)")),
+        vec!["2"]
+    );
+    assert_eq!(plains(&assert_solved("log(x^2) = 2")), vec!["-10", "10"]);
+
+    // A fractional right-hand side must not be truncated into a wrong answer.
+    let fractional = assert_solved("log(x) = 1/2");
+    assert!(fractional.approximate);
+    assert!(
+        fractional.solutions[0].assignments[0]
+            .plain
+            .starts_with("3.162")
+    );
+}
+
+#[test]
+fn exponential_equations_are_solved() {
+    assert_eq!(plains(&assert_solved("2^x = 8")), vec!["3"]);
+    assert_eq!(plains(&assert_solved("2^(x+1) = 8")), vec!["2"]);
+    assert_eq!(
+        plains(&assert_solved("e^(2x - 1) = 7")),
+        vec!["(ln(7) + 1)/2"]
+    );
+    assert_eq!(
+        plains(&assert_solved("4^x - 3*2^x + 2 = 0")),
+        vec!["0", "1"]
+    );
+    assert_eq!(plains(&assert_solved("e^x + e^(-x) = 2")), vec!["0"]);
+    assert_eq!(plains(&assert_solved("e^x = e^3")), vec!["3"]);
+    assert_eq!(plains(&assert_solved("2^x + 2^(x+1) = 24")), vec!["3"]);
+
+    let impossible = run("2^x = -4");
+    assert_eq!(impossible.status, Status::NoSolution);
+}
+
+#[test]
+fn trigonometric_equations_return_general_families() {
+    let sine = assert_solved("sin(x) = 1/2");
+    assert_eq!(sine.category, "Trigonometric equation");
+    assert!(sine.headline.contains("General solution"));
+    let plain = &plains(&sine)[0];
+    assert!(plain.contains("π/6") && plain.contains("5π/6") && plain.contains("k ∈ ℤ"));
+
+    // Tangent is unbounded: clamping it to [-1, 1] would give the wrong angle.
+    assert_eq!(
+        plains(&assert_solved("tan(x) = sqrt(3)")),
+        vec!["π/3 + kπ  (k ∈ ℤ)"]
+    );
+    assert_eq!(
+        plains(&assert_solved("cos(x) = cos(2x)")),
+        vec!["2kπ  ∨  2kπ/3  (k ∈ ℤ)"]
+    );
+    assert_eq!(
+        plains(&assert_solved("sin(2x) = 1/2")),
+        vec!["π/12 + kπ  ∨  5π/12 + kπ  (k ∈ ℤ)"]
+    );
+
+    let polynomial = assert_solved("2sin^2(x) - 3sin(x) + 1 = 0");
+    assert!(plains(&polynomial)[0].contains("π/2"));
+
+    let identity = run("sin(x)^2 + cos(x)^2 = 1");
+    assert_eq!(identity.status, Status::Infinite);
+}
+
+#[test]
+fn transcendental_constant_expressions_are_evaluated() {
+    let response = assert_solved("sin(0)");
+    assert_eq!(plains(&response), vec!["0"]);
+    assert!(response.approximate);
+
+    let tau = assert_solved("2*pi");
+    assert!(tau.solutions[0].assignments[0].plain.starts_with("6.283"));
 }
 
 #[test]
@@ -471,7 +550,7 @@ fn persian_higher_degree_walkthrough() {
 
 #[test]
 fn persian_errors_are_translated() {
-    let response = run_fa("sin(x) = 0");
+    let response = run_fa("floor(x) = 0");
     assert_eq!(response.status, Status::Error);
     assert!(
         response
@@ -483,6 +562,16 @@ fn persian_errors_are_translated() {
 
     let response = run_fa("2 = 3");
     assert_eq!(response.headline, "جوابی وجود ندارد");
+}
+
+#[test]
+fn persian_transcendental_answers_are_translated() {
+    let logarithmic = run_fa("log(x) = 2");
+    assert_eq!(logarithmic.category, "معادلهٔ لگاریتمی");
+
+    let trigonometric = run_fa("sin(x) = 1/2");
+    assert_eq!(trigonometric.category, "معادلهٔ مثلثاتی");
+    assert!(trigonometric.headline.contains("جواب کلی"));
 }
 
 #[test]

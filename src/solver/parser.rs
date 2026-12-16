@@ -11,9 +11,148 @@ use num_traits::Signed;
 use super::rational::{self, Rat};
 use crate::tr;
 
+/// Mathematical functions understood by the parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Func {
+    Sin,
+    Cos,
+    Tan,
+    Cot,
+    Asin,
+    Acos,
+    Atan,
+    Log,
+    Ln,
+    Log2,
+    Exp,
+    Abs,
+}
+
+impl Func {
+    pub fn from_name(name: &str) -> Option<Func> {
+        Some(match name {
+            "sin" => Func::Sin,
+            "cos" => Func::Cos,
+            "tan" => Func::Tan,
+            "cot" => Func::Cot,
+            "asin" | "arcsin" => Func::Asin,
+            "acos" | "arccos" => Func::Acos,
+            "atan" | "arctan" => Func::Atan,
+            "log" => Func::Log,
+            "ln" => Func::Ln,
+            "log2" => Func::Log2,
+            "exp" => Func::Exp,
+            "abs" => Func::Abs,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Func::Sin => "sin",
+            Func::Cos => "cos",
+            Func::Tan => "tan",
+            Func::Cot => "cot",
+            Func::Asin => "asin",
+            Func::Acos => "acos",
+            Func::Atan => "atan",
+            Func::Log => "log",
+            Func::Ln => "ln",
+            Func::Log2 => "log2",
+            Func::Exp => "exp",
+            Func::Abs => "abs",
+        }
+    }
+
+    pub fn is_trig(self) -> bool {
+        matches!(
+            self,
+            Func::Sin | Func::Cos | Func::Tan | Func::Cot | Func::Asin | Func::Acos | Func::Atan
+        )
+    }
+
+    pub fn is_log(self) -> bool {
+        matches!(self, Func::Log | Func::Ln | Func::Log2)
+    }
+
+    /// Real-valued evaluation.  Returns `None` outside the real domain.
+    pub fn eval(self, x: f64) -> Option<f64> {
+        let value = match self {
+            Func::Sin => x.sin(),
+            Func::Cos => x.cos(),
+            Func::Tan => x.tan(),
+            Func::Cot => {
+                let t = x.tan();
+                if t.abs() < 1e-14 {
+                    return None;
+                }
+                1.0 / t
+            }
+            Func::Asin => {
+                if !(-1.0..=1.0).contains(&x) {
+                    return None;
+                }
+                x.asin()
+            }
+            Func::Acos => {
+                if !(-1.0..=1.0).contains(&x) {
+                    return None;
+                }
+                x.acos()
+            }
+            Func::Atan => x.atan(),
+            Func::Log => {
+                if x <= 0.0 {
+                    return None;
+                }
+                x.log10()
+            }
+            Func::Ln => {
+                if x <= 0.0 {
+                    return None;
+                }
+                x.ln()
+            }
+            Func::Log2 => {
+                if x <= 0.0 {
+                    return None;
+                }
+                x.log2()
+            }
+            Func::Exp => x.exp(),
+            Func::Abs => x.abs(),
+        };
+        value.is_finite().then_some(value)
+    }
+}
+
+/// Built-in irrational constants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Const {
+    Pi,
+    E,
+}
+
+impl Const {
+    pub fn value(self) -> f64 {
+        match self {
+            Const::Pi => std::f64::consts::PI,
+            Const::E => std::f64::consts::E,
+        }
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Const::Pi => "pi",
+            Const::E => "e",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Num(Rat),
+    Const(Const),
     Var(String),
     Neg(Box<Expr>),
     Add(Vec<Expr>),
@@ -22,6 +161,7 @@ pub enum Expr {
     Div(Box<Expr>, Box<Expr>),
     Pow(Box<Expr>, Box<Expr>),
     Sqrt(Box<Expr>),
+    Func(Func, Box<Expr>),
 }
 
 impl Expr {
@@ -76,8 +216,8 @@ impl Expr {
     pub fn contains_sqrt(&self) -> bool {
         match self {
             Expr::Sqrt(_) => true,
-            Expr::Num(_) | Expr::Var(_) => false,
-            Expr::Neg(inner) => inner.contains_sqrt(),
+            Expr::Num(_) | Expr::Const(_) | Expr::Var(_) => false,
+            Expr::Neg(inner) | Expr::Func(_, inner) => inner.contains_sqrt(),
             Expr::Add(items) | Expr::Mul(items) => items.iter().any(Expr::contains_sqrt),
             Expr::Sub(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
                 a.contains_sqrt() || b.contains_sqrt()
@@ -87,9 +227,9 @@ impl Expr {
 
     pub fn contains_var(&self) -> bool {
         match self {
-            Expr::Num(_) => false,
+            Expr::Num(_) | Expr::Const(_) => false,
             Expr::Var(_) => true,
-            Expr::Sqrt(inner) | Expr::Neg(inner) => inner.contains_var(),
+            Expr::Sqrt(inner) | Expr::Neg(inner) | Expr::Func(_, inner) => inner.contains_var(),
             Expr::Add(items) | Expr::Mul(items) => items.iter().any(Expr::contains_var),
             Expr::Sub(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
                 a.contains_var() || b.contains_var()
@@ -97,13 +237,47 @@ impl Expr {
         }
     }
 
+    /// True when the expression uses a logarithm, exponential, trigonometric
+    /// function or an irrational constant.
+    pub fn contains_transcendental(&self) -> bool {
+        match self {
+            Expr::Num(_) | Expr::Var(_) => false,
+            Expr::Const(_) | Expr::Func(_, _) => true,
+            Expr::Sqrt(inner) | Expr::Neg(inner) => inner.contains_transcendental(),
+            Expr::Add(items) | Expr::Mul(items) => items.iter().any(Expr::contains_transcendental),
+            Expr::Sub(a, b) | Expr::Div(a, b) => {
+                a.contains_transcendental() || b.contains_transcendental()
+            }
+            Expr::Pow(a, b) => {
+                a.contains_transcendental() || b.contains_transcendental() || b.contains_var()
+            }
+        }
+    }
+
+    /// True when the expression contains one of the given function kinds.
+    pub fn contains_func(&self, kinds: &[Func]) -> bool {
+        match self {
+            Expr::Num(_) | Expr::Const(_) | Expr::Var(_) => false,
+            Expr::Func(kind, inner) => kinds.contains(kind) || inner.contains_func(kinds),
+            Expr::Sqrt(inner) | Expr::Neg(inner) => inner.contains_func(kinds),
+            Expr::Add(items) | Expr::Mul(items) => {
+                items.iter().any(|item| item.contains_func(kinds))
+            }
+            Expr::Sub(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
+                a.contains_func(kinds) || b.contains_func(kinds)
+            }
+        }
+    }
+
     pub fn collect_variables(&self, out: &mut BTreeSet<String>) {
         match self {
-            Expr::Num(_) => {}
+            Expr::Num(_) | Expr::Const(_) => {}
             Expr::Var(name) => {
                 out.insert(name.clone());
             }
-            Expr::Sqrt(inner) | Expr::Neg(inner) => inner.collect_variables(out),
+            Expr::Sqrt(inner) | Expr::Neg(inner) | Expr::Func(_, inner) => {
+                inner.collect_variables(out)
+            }
             Expr::Add(items) | Expr::Mul(items) => {
                 for item in items {
                     item.collect_variables(out);
@@ -142,9 +316,11 @@ impl ParseError {
 #[derive(Clone, Debug)]
 enum Tok {
     Num(Rat),
+    Const(Const),
     Var(String),
     Sqrt,
-    Function(String),
+    Function(Func),
+    UnsupportedFunction(String),
     Plus,
     Minus,
     Star,
@@ -164,8 +340,14 @@ impl Tok {
                 en: format!("number {}", rational::plain(n))
             ),
             Tok::Var(v) => tr!(fa: format!("متغیر {v}"), en: format!("variable {v}")),
+            Tok::Const(Const::Pi) => "π".to_string(),
+            Tok::Const(Const::E) => "e".to_string(),
             Tok::Sqrt => tr!(fa: "ریشهٔ دوم", en: "square root").to_string(),
-            Tok::Function(name) => tr!(
+            Tok::Function(func) => tr!(
+                fa: format!("تابع {}", func.name()),
+                en: format!("function {}", func.name())
+            ),
+            Tok::UnsupportedFunction(name) => tr!(
                 fa: format!("تابع {name}"),
                 en: format!("function {name}")
             ),
@@ -184,6 +366,9 @@ impl Tok {
 
 /// Convert friendly unicode input into the ASCII form the lexer understands.
 pub fn normalize_input(raw: &str) -> String {
+    if raw.is_ascii() && !raw.contains("**") {
+        return raw.to_string();
+    }
     let mut out = String::with_capacity(raw.len());
     let mut in_superscript = false;
     for ch in raw.chars() {
@@ -414,25 +599,44 @@ fn lex(input: &str) -> Result<Vec<Tok>, ParseError> {
             while i < chars.len() && chars[i].is_ascii_alphabetic() {
                 i += 1;
             }
-            let word: String = chars[start..i]
+            let mut word: String = chars[start..i]
                 .iter()
                 .map(|c| c.to_ascii_lowercase())
                 .collect();
+            // Function names may end in a digit, e.g. log2(x).
+            if word == "log" && i < chars.len() && chars[i] == '2' {
+                word.push('2');
+                i += 1;
+            }
             if word == "sqrt" {
                 tokens.push(Tok::Sqrt);
+            } else if word == "pi" {
+                tokens.push(Tok::Const(Const::Pi));
+            } else if word == "e" {
+                tokens.push(Tok::Const(Const::E));
+            } else if let Some(func) = Func::from_name(&word) {
+                tokens.push(Tok::Function(func));
+            } else if matches!(
+                word.as_str(),
+                "sec"
+                    | "csc"
+                    | "cbrt"
+                    | "sinh"
+                    | "cosh"
+                    | "tanh"
+                    | "floor"
+                    | "ceil"
+                    | "round"
+                    | "min"
+                    | "max"
+                    | "tau"
+                    | "sign"
+            ) {
+                tokens.push(Tok::UnsupportedFunction(word));
             } else {
-                const UNSUPPORTED: &[&str] = &[
-                    "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "abs", "cbrt",
-                    "asin", "acos", "atan", "sinh", "cosh", "tanh", "floor", "ceil", "round",
-                    "min", "max", "pi", "tau",
-                ];
-                if UNSUPPORTED.contains(&word.as_str()) {
-                    tokens.push(Tok::Function(word));
-                } else {
-                    // Forgive concatenated single-letter variables: xy = x*y.
-                    for c in word.chars() {
-                        tokens.push(Tok::Var(c.to_string()));
-                    }
+                // Forgive concatenated single-letter variables: xy = x*y.
+                for c in word.chars() {
+                    tokens.push(Tok::Var(c.to_string()));
                 }
             }
             continue;
@@ -519,7 +723,10 @@ impl Parser {
     }
 
     fn next(&mut self) -> Tok {
-        let token = self.tokens[self.pos].clone();
+        if self.pos >= self.tokens.len() {
+            return Tok::Eof;
+        }
+        let token = std::mem::replace(&mut self.tokens[self.pos], Tok::Eof);
         if !matches!(token, Tok::Eof) {
             self.pos += 1;
         }
@@ -566,18 +773,23 @@ impl Parser {
                     let right = self.parse_unary()?;
                     left = Expr::Div(Box::new(left), Box::new(right));
                 }
-                Tok::Num(_) | Tok::Var(_) | Tok::Sqrt | Tok::LParen => {
+                Tok::Num(_)
+                | Tok::Const(_)
+                | Tok::Var(_)
+                | Tok::Sqrt
+                | Tok::LParen
+                | Tok::Function(_) => {
                     let right = self.parse_unary()?;
                     left = merge_product(left, right, true);
                 }
-                Tok::Function(name) => {
+                Tok::UnsupportedFunction(name) => {
                     let name = name.clone();
                     return Err(ParseError::new(tr!(
                         fa: format!(
-                            "تابع «{name}» پشتیبانی نمی‌شود. این حل‌کننده در حال حاضر فقط sqrt(...) را می‌شناسد."
+                            "تابع «{name}» در این نسخه پشتیبانی نمی‌شود."
                         ),
                         en: format!(
-                            "The function '{name}' is not supported. This solver currently supports sqrt(...) only."
+                            "The function '{name}' is not supported in this version."
                         )
                     )));
                 }
@@ -624,9 +836,71 @@ impl Parser {
         }
     }
 
+    fn parse_function(&mut self, func: Func) -> Result<Expr, ParseError> {
+        // Support the textbook notation sin^2(x) as (sin(x))^2.
+        let power = if matches!(self.peek(), Tok::Caret) {
+            self.next();
+            let exponent = self.parse_unary()?;
+            Some(exponent)
+        } else {
+            None
+        };
+        let argument = if matches!(self.peek(), Tok::LParen) {
+            self.next();
+            if matches!(self.peek(), Tok::RParen) {
+                return Err(ParseError::with_hint(
+                    tr!(
+                        fa: format!("تابع {} آرگومان ندارد.", func.name()),
+                        en: format!("The function {} has no argument.", func.name())
+                    ),
+                    tr!(
+                        fa: format!("چیزی مانند {}(x) بنویسید.", func.name()),
+                        en: format!("Write something like {}(x).", func.name())
+                    ),
+                ));
+            }
+            let inner = self.parse_add()?;
+            if matches!(self.peek(), Tok::RParen) {
+                self.next();
+                inner
+            } else {
+                return Err(ParseError::with_hint(
+                    tr!(
+                        fa: format!("پرانتز بستهٔ تابع {} جا افتاده است.", func.name()),
+                        en: format!("The closing parenthesis of {} is missing.", func.name())
+                    ),
+                    tr!(
+                        fa: format!("پس از آرگومان {} یک «)» اضافه کنید.", func.name()),
+                        en: format!("Add ')' after the argument of {}.", func.name())
+                    ),
+                ));
+            }
+        } else if matches!(self.peek(), Tok::Eof | Tok::RParen) {
+            return Err(ParseError::with_hint(
+                tr!(
+                    fa: format!("تابع {} آرگومان ندارد.", func.name()),
+                    en: format!("The function {} is missing its argument.", func.name())
+                ),
+                tr!(
+                    fa: format!("{}(x) بنویسید.", func.name()),
+                    en: format!("Write {}(x).", func.name())
+                ),
+            ));
+        } else {
+            // Allow a bare factor such as `sin x` or `ln 2`.
+            self.parse_unary()?
+        };
+        let call = Expr::Func(func, Box::new(argument));
+        match power {
+            Some(exponent) => Ok(Expr::pow(call, exponent)),
+            None => Ok(call),
+        }
+    }
+
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         match self.next() {
             Tok::Num(value) => Ok(Expr::Num(value)),
+            Tok::Const(value) => Ok(Expr::Const(value)),
             Tok::Var(name) => Ok(Expr::Var(name)),
             Tok::LParen => {
                 if matches!(self.peek(), Tok::RParen) {
@@ -706,14 +980,15 @@ impl Parser {
                 };
                 Ok(Expr::Sqrt(Box::new(argument)))
             }
-            Tok::Function(name) => Err(ParseError::with_hint(
+            Tok::Function(func) => self.parse_function(func),
+            Tok::UnsupportedFunction(name) => Err(ParseError::with_hint(
                 tr!(
-                    fa: format!("تابع «{name}» پشتیبانی نمی‌شود."),
-                    en: format!("The function '{name}' is not supported.")
+                    fa: format!("تابع «{name}» در این نسخه پشتیبانی نمی‌شود."),
+                    en: format!("The function '{name}' is not supported in this version.")
                 ),
                 tr!(
-                    fa: "این حل‌کننده برای ریشهٔ دوم sqrt(...) را پشتیبانی می‌کند. توابع مثلثاتی و لگاریتمی هنوز پشتیبانی نمی‌شوند.",
-                    en: "This solver supports sqrt(...) for square roots. Trigonometric and logarithmic functions are not supported yet."
+                    fa: "تابع‌های پشتیبانی‌شده: sin، cos، tan، cot، asin، acos، atan، log، ln، log2، exp، abs و sqrt.",
+                    en: "Supported functions: sin, cos, tan, cot, asin, acos, atan, log, ln, log2, exp, abs and sqrt."
                 ),
             )),
             Tok::RParen => Err(ParseError::with_hint(
@@ -786,10 +1061,30 @@ fn merge_product(left: Expr, right: Expr, implicit: bool) -> Expr {
 pub fn eval_constant(expr: &Expr) -> Result<Rat, ParseError> {
     match expr {
         Expr::Num(value) => Ok(value.clone()),
+        Expr::Const(c) => Err(ParseError::with_hint(
+            tr!(
+                fa: format!("ثابت {} عدد گویا نیست.", c.symbol()),
+                en: format!("The constant {} is not a rational number.", c.symbol())
+            ),
+            tr!(
+                fa: "عبارت‌های شامل π یا e به‌صورت عددی تقریب زده می‌شوند.",
+                en: "Expressions containing π or e are evaluated numerically."
+            ),
+        )),
         Expr::Var(_) => Err(ParseError::new(tr!(
             fa: "عبارت شامل متغیر است.",
             en: "The expression contains a variable."
         ))),
+        Expr::Func(func, _) => Err(ParseError::with_hint(
+            tr!(
+                fa: format!("تابع {} در این بخش پشتیبانی نمی‌شود.", func.name()),
+                en: format!("The function {} is not supported here.", func.name())
+            ),
+            tr!(
+                fa: "از این تابع در یک معادله استفاده کنید؛ مثلاً sin(x) = 1/2 یا log(x) = 2.",
+                en: "Use this function inside an equation, e.g. sin(x) = 1/2 or log(x) = 2."
+            ),
+        )),
         Expr::Neg(inner) => Ok(-eval_constant(inner)?),
         Expr::Add(items) => {
             let mut sum = rational::zero();

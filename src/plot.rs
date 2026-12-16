@@ -3,7 +3,9 @@
 //! The input is parsed with the very same expression parser the solver uses,
 //! then sampled over a window that contains the real roots.  A single-variable
 //! equation draws its two sides (their crossings are the solutions); a system
-//! draws each equation as a curve in the x–y plane.
+//! draws every equation as one or more curves in the x–y plane.
+
+use std::f64::consts::PI;
 
 use crate::i18n::{self, Lang};
 use crate::solver::inverse;
@@ -22,10 +24,20 @@ pub enum CurveKind {
     Inverse,
 }
 
+/// What the plot represents, so the chart can label its legend naturally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlotMode {
+    Equation,
+    System,
+    Inverse,
+}
+
 #[derive(Clone, Debug)]
 pub struct Curve {
     pub points: Vec<(f64, f64)>,
     pub kind: CurveKind,
+    /// Indices in `points` where a new (disconnected) segment begins.
+    pub breaks: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -39,11 +51,19 @@ pub struct Plot {
     pub y_max: f64,
     /// Draw the mirror line `y = x` (used by inverse plots).
     pub identity: bool,
+    pub mode: PlotMode,
     pub caption: String,
 }
 
 /// Build a plot from the original input, if it contains plottable equations.
 pub fn build(input: &str, lang: Lang) -> Option<Plot> {
+    build_with_hints(input, &[], lang)
+}
+
+/// Build a plot, using known real solutions to centre the viewport even when
+/// a root lies far outside the default sampling window (for example
+/// `log(x) = 5`, whose root is 100000).
+pub fn build_with_hints(input: &str, hints: &[f64], lang: Lang) -> Option<Plot> {
     let normalized = normalize_input(input);
     let statements = split_statements(&normalized);
     if statements.is_empty() || statements.len() > 3 {
@@ -64,7 +84,7 @@ pub fn build(input: &str, lang: Lang) -> Option<Plot> {
 
     let plot = if equations.len() == 1 {
         let (left, right) = &equations[0];
-        single(left, right, lang)?
+        single(left, right, hints, lang)?
     } else {
         system(&equations, lang)?
     };
@@ -93,6 +113,8 @@ fn eval_named(expr: &Expr, variable: &str, x: f64, y: f64) -> Option<f64> {
 
     match expr {
         Expr::Num(value) => finite(value.to_f64()?),
+        Expr::Const(c) => finite(c.value()),
+        Expr::Func(func, inner) => func.eval(eval_named(inner, variable, x, y)?),
         Expr::Var(name) => {
             if name == variable {
                 finite(x)
@@ -147,14 +169,19 @@ fn eval_named(expr: &Expr, variable: &str, x: f64, y: f64) -> Option<f64> {
     }
 }
 
+// ------------------------------------------------------------- root search ---
+
 /// Bisect a sign change of `f(x) = 0`.
 fn bisect_x(f: &Expr, mut low: f64, mut high: f64) -> f64 {
     let mut f_low = eval(f, low, 0.0).unwrap_or(0.0);
-    for _ in 0..50 {
+    for _ in 0..60 {
         let middle = (low + high) / 2.0;
         let Some(f_middle) = eval(f, middle, 0.0) else {
             break;
         };
+        if f_middle == 0.0 {
+            return middle;
+        }
         if f_middle.signum() == f_low.signum() {
             low = middle;
             f_low = f_middle;
@@ -165,125 +192,251 @@ fn bisect_x(f: &Expr, mut low: f64, mut high: f64) -> f64 {
     (low + high) / 2.0
 }
 
-/// Scan a generous interval for real roots of a single-variable expression.
-fn find_roots(f: &Expr) -> Vec<f64> {
-    let mut roots = Vec::new();
+/// Scan `[low, high]` for sign changes and collect verified roots.
+fn scan_roots(f: &Expr, low: f64, high: f64, step: f64, roots: &mut Vec<f64>) {
+    let mut x = low;
     let mut previous: Option<(f64, f64)> = None;
-    let mut x = -24.0;
-
-    while x <= 24.0 {
-        let value = eval(f, x, 0.0);
-        if let (Some((before, former)), Some(current)) = (previous, value)
-            && former.abs() < 1e3
-            && current.abs() < 1e3
-        {
-            if former == 0.0 {
-                roots.push(before);
-            } else if former.signum() != current.signum() {
-                let root = bisect_x(f, before, x);
-                if !roots.iter().any(|old: &f64| (old - root).abs() < 1e-3) {
-                    roots.push(root);
+    while x <= high + step * 0.5 {
+        match eval(f, x, 0.0) {
+            Some(value) => {
+                if value == 0.0 {
+                    roots.push(x);
+                } else if let Some((before_x, before_value)) = previous
+                    && before_value.signum() != value.signum()
+                    && before_value.abs() < 1e8
+                    && value.abs() < 1e8
+                {
+                    let root = bisect_x(f, before_x, x);
+                    let tolerance = 1e-6 * (1.0 + before_value.abs().max(value.abs()));
+                    if eval(f, root, 0.0).is_some_and(|value| value.abs() <= tolerance) {
+                        roots.push(root);
+                    }
                 }
+                previous = Some((x, value));
             }
+            None => previous = None,
         }
-        previous = value.map(|value| (x, value));
-        x += 0.05;
+        x += step;
     }
+}
 
+/// Find real roots in a generous window, then merge in any hints supplied by
+/// the exact solver.  A coarse wide scan also catches roots such as
+/// `log(x) = 2` at x = 100.
+fn find_roots(f: &Expr, hints: &[f64]) -> Vec<f64> {
+    let mut roots: Vec<f64> = hints
+        .iter()
+        .copied()
+        .filter(|x| x.is_finite() && x.abs() < 1e9)
+        .collect();
+    scan_roots(f, -24.0, 24.0, 0.05, &mut roots);
+    scan_roots(f, -200.0, 200.0, 0.5, &mut roots);
     roots.sort_by(|a, b| a.total_cmp(b));
-    roots.truncate(12);
+    roots.dedup_by(|a, b| (*a - *b).abs() <= 1e-5 * (1.0 + a.abs().max(b.abs())));
+    roots.truncate(256);
     roots
 }
 
-fn single(left: &Expr, right: &Expr, lang: Lang) -> Option<Plot> {
-    let difference = Expr::Sub(Box::new(left.clone()), Box::new(right.clone()));
-    let roots = find_roots(&difference);
+/// Pick a viewport that shows the interesting part of the graph.
+fn choose_window(roots: &[f64]) -> (f64, f64) {
+    if roots.is_empty() {
+        return (-5.0, 5.0);
+    }
+    let low = roots.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = roots.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = high - low;
 
-    let (x_min, x_max) = if roots.is_empty() {
-        (-5.0, 5.0)
+    // Many roots spread far apart are almost always a periodic equation:
+    // show a couple of full periods instead of zooming out into a dense comb.
+    if roots.len() > 10 && span > 20.0 {
+        let center = if low <= 0.0 && high >= 0.0 {
+            0.0
+        } else {
+            (low + high) / 2.0
+        };
+        return (center - 2.0 * PI, center + 2.0 * PI);
+    }
+    if roots.len() == 1 {
+        let padding = (low.abs() * 0.25).max(2.0);
+        return (low - padding, low + padding);
+    }
+    let padding = (span * 0.3).max(2.0);
+    (low - padding, high + padding)
+}
+
+// -------------------------------------------------------------- sampling ---
+
+fn make_curve(xs: &[f64], values: &[Option<f64>], kind: CurveKind) -> Curve {
+    let mut points = Vec::with_capacity(xs.len());
+    let mut breaks = Vec::new();
+    let mut missing = true;
+    for (x, value) in xs.iter().zip(values) {
+        if let Some(y) = value {
+            if missing {
+                breaks.push(points.len());
+                missing = false;
+            }
+            points.push((*x, *y));
+        } else {
+            missing = true;
+        }
+    }
+    if breaks.first() == Some(&0) {
+        breaks.remove(0);
+    }
+    Curve {
+        points,
+        kind,
+        breaks,
+    }
+}
+
+fn quantile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let index = ((sorted.len() - 1) as f64 * q.clamp(0.0, 1.0)).round() as usize;
+    sorted[index]
+}
+
+/// A robust vertical window: percentile trimming keeps asymptotes from
+/// squashing the interesting part of the graph.
+fn y_bounds(values: &[f64], required: &[f64]) -> (f64, f64) {
+    let mut sorted: Vec<f64> = values
+        .iter()
+        .copied()
+        .filter(|value| value.is_finite())
+        .collect();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+
+    let (mut low, mut high) = if sorted.is_empty() {
+        (-1.0, 1.0)
     } else {
-        let low = roots.iter().copied().fold(f64::INFINITY, f64::min);
-        let high = roots.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let padding = ((high - low) * 0.3).max(2.0);
-        (low - padding, high + padding)
+        (quantile(&sorted, 0.02), quantile(&sorted, 0.98))
     };
-
-    let samples = 220usize;
-    let mut grid = Vec::with_capacity(samples + 1);
-    for index in 0..=samples {
-        let x = x_min + (x_max - x_min) * index as f64 / samples as f64;
-        grid.push((x, eval(left, x, 0.0), eval(right, x, 0.0)));
+    if high - low > 80.0 {
+        low = quantile(&sorted, 0.10);
+        high = quantile(&sorted, 0.90);
+    }
+    if high - low > 80.0 {
+        low = quantile(&sorted, 0.25);
+        high = quantile(&sorted, 0.75);
     }
 
-    let mut values: Vec<f64> = grid
-        .iter()
-        .flat_map(|(_, a, b)| [*a, *b].into_iter().flatten())
-        .collect();
-    values.push(0.0);
-    if values.is_empty() {
-        return None;
+    for value in required {
+        if value.is_finite() {
+            low = low.min(*value);
+            high = high.max(*value);
+        }
     }
+    if high - low < 1e-9 {
+        let center = (low + high) / 2.0;
+        return (center - 1.0, center + 1.0);
+    }
+    let padding = ((high - low) * 0.08).max(0.1);
+    (low - padding, high + padding)
+}
 
-    let low = values.iter().copied().fold(f64::INFINITY, f64::min);
-    let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let extra = ((high - low) * 0.08).max(0.5);
-    let y_min = (low - extra).max(-60.0);
-    let y_max = (high + extra).min(60.0);
+fn is_zero(expr: &Expr) -> bool {
+    matches!(expr, Expr::Num(value) if value.to_f64() == Some(0.0))
+}
 
-    let main = grid
-        .iter()
-        .filter_map(|(x, a, _)| a.map(|y| (*x, y)))
+fn single(left: &Expr, right: &Expr, hints: &[f64], lang: Lang) -> Option<Plot> {
+    let difference = Expr::Sub(Box::new(left.clone()), Box::new(right.clone()));
+    let roots = find_roots(&difference, hints);
+    let (x_min, x_max) = choose_window(&roots);
+
+    let samples = 560usize;
+    let xs: Vec<f64> = (0..=samples)
+        .map(|index| x_min + (x_max - x_min) * index as f64 / samples as f64)
         .collect();
-    let right_is_zero = matches!(right, Expr::Num(value) if value.to_f64() == Some(0.0));
+    let left_values: Vec<Option<f64>> = xs.iter().map(|&x| eval(left, x, 0.0)).collect();
+    let right_values: Vec<Option<f64>> = xs.iter().map(|&x| eval(right, x, 0.0)).collect();
 
-    let mut curves = vec![Curve {
-        points: main,
-        kind: CurveKind::Main,
-    }];
+    let visible_roots: Vec<f64> = roots
+        .into_iter()
+        .filter(|x| *x >= x_min && *x <= x_max)
+        .collect();
+    let mut marks: Vec<(f64, f64)> = visible_roots
+        .iter()
+        .map(|&x| {
+            let y = eval(left, x, 0.0)
+                .or_else(|| eval(right, x, 0.0))
+                .unwrap_or(0.0);
+            (x, y)
+        })
+        .collect();
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let right_is_zero = is_zero(right);
+    let mut values: Vec<f64> = left_values
+        .iter()
+        .chain(right_values.iter())
+        .filter_map(|value| *value)
+        .collect();
+    if right_is_zero {
+        values.push(0.0);
+    }
+    let required: Vec<f64> = marks.iter().map(|(_, y)| *y).collect();
+    let (y_min, y_max) = y_bounds(&values, &required);
+
+    let mut curves = vec![make_curve(&xs, &left_values, CurveKind::Main)];
     if !right_is_zero {
-        curves.push(Curve {
-            points: grid
-                .iter()
-                .filter_map(|(x, _, b)| b.map(|y| (*x, y)))
-                .collect(),
-            kind: CurveKind::Other,
-        });
+        curves.push(make_curve(&xs, &right_values, CurveKind::Other));
     }
 
     Some(Plot {
         curves,
-        // Put the dot on the actual crossing, not on a possibly off-screen
-        // x-axis.
-        marks: roots
-            .into_iter()
-            .map(|x| {
-                let y = eval(left, x, 0.0)
-                    .or_else(|| eval(right, x, 0.0))
-                    .unwrap_or(0.0);
-                (x, y)
-            })
-            .collect(),
+        marks,
         x_min,
         x_max,
         y_min,
         y_max,
         identity: false,
+        mode: PlotMode::Equation,
         caption: i18n::pick_str(
             lang,
-            "نمودار · محل برخوردها همان جوابها است",
+            "نمودار · محل برخوردها همان جواب‌ها است",
             "Graph · the crossings are the solutions",
         )
         .to_owned(),
     })
 }
 
+// ----------------------------------------------------------------- system ---
+
+/// Values of y for an expression that is affine in y: `f(x, y) = A(x)y+B(x)`.
+fn affine_y_values(f: &Expr, xs: &[f64]) -> Option<Vec<Option<f64>>> {
+    let mut values = Vec::with_capacity(xs.len());
+    for &x in xs {
+        let f0 = eval(f, x, 0.0)?;
+        let f1 = eval(f, x, 1.0)?;
+        let minus = eval(f, x, -1.0)?;
+        let twice = eval(f, x, 2.0)?;
+        let a = f1 - f0;
+        let tolerance = 1e-7 * (1.0 + f0.abs() + a.abs());
+        if (minus - (f0 - a)).abs() > tolerance || (twice - (f0 + 2.0 * a)).abs() > tolerance {
+            return None;
+        }
+        if a.abs() < 1e-12 {
+            values.push(None);
+        } else {
+            values.push(Some(-f0 / a));
+        }
+    }
+    Some(values)
+}
+
 fn bisect_y(f: &Expr, x: f64, mut low: f64, mut high: f64) -> f64 {
     let mut f_low = eval(f, x, low).unwrap_or(0.0);
-    for _ in 0..40 {
+    for _ in 0..50 {
         let middle = (low + high) / 2.0;
         let Some(f_middle) = eval(f, x, middle) else {
             break;
         };
+        if f_middle == 0.0 {
+            return middle;
+        }
         if f_middle.signum() == f_low.signum() {
             low = middle;
             f_low = f_middle;
@@ -294,25 +447,87 @@ fn bisect_y(f: &Expr, x: f64, mut low: f64, mut high: f64) -> f64 {
     (low + high) / 2.0
 }
 
-fn solve_for_y(f: &Expr, x: f64) -> Option<f64> {
-    let low = -8.0;
-    let high = 8.0;
-    let steps = 220usize;
+/// Find every branch crossing the vertical line x = constant.
+fn roots_in_y(f: &Expr, x: f64, low: f64, high: f64) -> Vec<f64> {
+    let step = (high - low) / 320.0;
+    let mut roots = Vec::new();
     let mut previous: Option<(f64, f64)> = None;
-
-    for index in 0..=steps {
-        let y = low + (high - low) * index as f64 / steps as f64;
-        let value = eval(f, x, y);
-        if let (Some((before, former)), Some(current)) = (previous, value)
-            && former.abs() < 1e3
-            && current.abs() < 1e3
-            && former.signum() != current.signum()
-        {
-            return Some(bisect_y(f, x, before, y));
+    let mut y = low;
+    while y <= high {
+        match eval(f, x, y) {
+            Some(value) => {
+                if value == 0.0 {
+                    roots.push(y);
+                } else if let Some((before_y, before_value)) = previous
+                    && before_value.signum() != value.signum()
+                    && before_value.abs() < 1e8
+                    && value.abs() < 1e8
+                {
+                    let root = bisect_y(f, x, before_y, y);
+                    if eval(f, x, root).is_some_and(|value| value.abs() < 1e-5) {
+                        roots.push(root);
+                    }
+                }
+                previous = Some((y, value));
+            }
+            None => previous = None,
         }
-        previous = value.map(|value| (y, value));
+        y += step;
     }
-    None
+    roots.sort_by(|a, b| a.total_cmp(b));
+    roots.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    roots
+}
+
+/// Trace sampled roots into separate curves by matching each root with the
+/// nearest branch from the previous column.
+fn branch_curves(samples: &[(f64, Vec<f64>)], kind: CurveKind, step: f64) -> Vec<Curve> {
+    /// Points, segment breaks and the x of the last sample.
+    type Branch = (Vec<(f64, f64)>, Vec<usize>, f64);
+    let mut branches: Vec<Branch> = Vec::new();
+    let mut active: Vec<(usize, f64, f64)> = Vec::new();
+
+    for (x, ys) in samples {
+        let mut next_active = Vec::new();
+        let mut available = active.clone();
+        for &y in ys {
+            let best = available
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))
+                .filter(|(_, (_, last_y, _))| (last_y - y).abs() <= 1.5);
+            let (index, _, last_x) = match best {
+                Some((position, &(index, _, last_x))) => {
+                    available.remove(position);
+                    (index, y, last_x)
+                }
+                None => {
+                    let index = branches.len();
+                    branches.push((Vec::new(), Vec::new(), *x));
+                    (index, y, *x)
+                }
+            };
+            let (points, breaks, previous_x) = &mut branches[index];
+            if !points.is_empty() && (*x - *previous_x) > step * 1.6 {
+                breaks.push(points.len());
+            }
+            points.push((*x, y));
+            *previous_x = *x;
+            next_active.push((index, y, *x));
+            let _ = last_x;
+        }
+        active = next_active;
+    }
+
+    branches
+        .into_iter()
+        .filter(|(points, _, _)| points.len() >= 2)
+        .map(|(points, breaks, _)| Curve {
+            points,
+            kind,
+            breaks,
+        })
+        .collect()
 }
 
 fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
@@ -321,57 +536,78 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
         .map(|(left, right)| Expr::Sub(Box::new(left.clone()), Box::new(right.clone())))
         .collect();
 
-    let samples = 160usize;
-    let mut curves = Vec::with_capacity(functions.len());
+    let samples = 220usize;
+    let x_min = -8.0;
+    let x_max = 8.0;
+    let step = (x_max - x_min) / samples as f64;
+    let xs: Vec<f64> = (0..=samples)
+        .map(|index| x_min + step * index as f64)
+        .collect();
 
+    let mut equation_curves: Vec<Vec<Curve>> = Vec::with_capacity(functions.len());
     for (index, function) in functions.iter().enumerate() {
-        let mut points = Vec::with_capacity(samples + 1);
-        for sample in 0..=samples {
-            let x = -6.0 + 12.0 * sample as f64 / samples as f64;
-            if let Some(y) = solve_for_y(function, x)
-                && (-8.0..=8.0).contains(&y)
-            {
-                points.push((x, y));
-            }
-        }
-        curves.push(Curve {
-            points,
-            kind: if index == 0 {
-                CurveKind::Main
+        let kind = if index == 0 {
+            CurveKind::Main
+        } else {
+            CurveKind::Other
+        };
+        if let Some(values) = affine_y_values(function, &xs) {
+            let curve = make_curve(&xs, &values, kind);
+            equation_curves.push(if curve.points.is_empty() {
+                Vec::new()
             } else {
-                CurveKind::Other
-            },
-        });
+                vec![curve]
+            });
+            continue;
+        }
+        let mut columns = Vec::with_capacity(xs.len());
+        for &x in &xs {
+            columns.push((x, roots_in_y(function, x, -20.0, 20.0)));
+        }
+        equation_curves.push(branch_curves(&columns, kind, step));
     }
 
-    // Mark the intersection of the first two curves — that is the solution.
+    // Intersections of the first two equations are the solutions of the system.
     let mut marks = Vec::new();
-    if curves.len() >= 2 {
-        let mut best: Option<((f64, f64), f64)> = None;
-        for first in &curves[0].points {
-            for second in &curves[1].points {
-                let distance = (first.0 - second.0).powi(2) + (first.1 - second.1).powi(2);
-                if best.is_none_or(|(_, previous)| distance < previous) {
-                    best = Some((
-                        ((first.0 + second.0) / 2.0, (first.1 + second.1) / 2.0),
-                        distance,
-                    ));
+    if equation_curves.len() >= 2 {
+        for first in &equation_curves[0] {
+            for second in &equation_curves[1] {
+                for (x1, y1) in &first.points {
+                    for (x2, y2) in &second.points {
+                        let distance = (x1 - x2).powi(2) + (y1 - y2).powi(2);
+                        if distance < 0.04 {
+                            marks.push(((x1 + x2) / 2.0, (y1 + y2) / 2.0));
+                        }
+                    }
                 }
             }
         }
-        if let Some((point, _)) = best {
-            marks.push(point);
-        }
+        marks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        marks.dedup_by(|a, b| (a.0 - b.0).abs() < 0.2 && (a.1 - b.1).abs() < 0.2);
+        marks.truncate(12);
     }
+
+    let curves: Vec<Curve> = equation_curves.into_iter().flatten().collect();
+    if curves.is_empty() {
+        return None;
+    }
+
+    let mut values = Vec::new();
+    for curve in &curves {
+        values.extend(curve.points.iter().map(|(_, y)| *y));
+    }
+    let required: Vec<f64> = marks.iter().map(|(_, y)| *y).collect();
+    let (y_min, y_max) = y_bounds(&values, &required);
 
     Some(Plot {
         curves,
         marks,
-        x_min: -6.0,
-        x_max: 6.0,
-        y_min: -8.0,
-        y_max: 8.0,
+        x_min,
+        x_max,
+        y_min,
+        y_max,
         identity: false,
+        mode: PlotMode::System,
         caption: i18n::pick_str(
             lang,
             "نمودار · هر منحنی یک معادله است",
@@ -394,28 +630,44 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
 pub fn build_inverse(input: &str, has_inverse: bool, lang: Lang) -> Option<Plot> {
     let (variable, original) = inverse::function_for_plot(input)?;
 
-    let samples = 480usize;
+    let samples = 640usize;
     let half = 12.0_f64;
     let mut original_points = Vec::with_capacity(samples + 1);
+    let mut original_breaks = Vec::new();
     let mut reflected_points = Vec::new();
+    let mut reflected_breaks = Vec::new();
+    let mut original_missing = true;
+    let mut reflected_missing = true;
     let mut extent = 4.0_f64;
 
     for index in 0..=samples {
         let x = -half + 2.0 * half * index as f64 / samples as f64;
         let Some(y) = eval_named(&original, &variable, x, 0.0) else {
+            original_missing = true;
+            reflected_missing = true;
             continue;
         };
-        if y.abs() > 60.0 {
-            // Far outside any sensible window: keep the original point (the
-            // canvas clips it) but do not let it stretch the window.
-            original_points.push((x, y));
+        if original_missing {
+            original_breaks.push(original_points.len());
+            original_missing = false;
+        }
+        original_points.push((x, y));
+        if y.abs() > 60.0 || !has_inverse {
+            reflected_missing = true;
             continue;
         }
         extent = extent.max(y.abs());
-        original_points.push((x, y));
-        if has_inverse {
-            reflected_points.push((y, x));
+        if reflected_missing {
+            reflected_breaks.push(reflected_points.len());
+            reflected_missing = false;
         }
+        reflected_points.push((y, x));
+    }
+    if original_breaks.first() == Some(&0) {
+        original_breaks.remove(0);
+    }
+    if reflected_breaks.first() == Some(&0) {
+        reflected_breaks.remove(0);
     }
 
     if original_points.is_empty() {
@@ -428,11 +680,13 @@ pub fn build_inverse(input: &str, has_inverse: bool, lang: Lang) -> Option<Plot>
     let mut curves = vec![Curve {
         points: original_points,
         kind: CurveKind::Main,
+        breaks: original_breaks,
     }];
     if has_inverse && !reflected_points.is_empty() {
         curves.push(Curve {
             points: reflected_points,
             kind: CurveKind::Inverse,
+            breaks: reflected_breaks,
         });
     }
 
@@ -444,6 +698,7 @@ pub fn build_inverse(input: &str, has_inverse: bool, lang: Lang) -> Option<Plot>
         y_min: -bound,
         y_max: bound,
         identity: true,
+        mode: PlotMode::Inverse,
         caption: i18n::pick_str(
             lang,
             "نمودار · تابع و وارون آن نسبت به خط y = x قرینه‌اند",
@@ -475,11 +730,51 @@ mod tests {
     fn plots_a_linear_system() {
         let plot = build("x + y = 5; x - y = 1", Lang::En).unwrap();
         assert_eq!(plot.curves.len(), 2);
+        assert_eq!(plot.marks.len(), 1);
+        assert!((plot.marks[0].0 - 3.0).abs() < 0.1);
+        assert!((plot.marks[0].1 - 2.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn plots_a_nonlinear_system_with_both_branches() {
+        let plot = build("x^2 + y^2 = 25; y = x", Lang::En).unwrap();
+        assert!(plot.curves.len() >= 3);
+        assert_eq!(plot.marks.len(), 2);
     }
 
     #[test]
     fn ignores_plain_expressions() {
         assert!(build("2 + 3 * 4", Lang::En).is_none());
+    }
+
+    #[test]
+    fn plots_a_logarithmic_equation_at_a_large_root() {
+        let plot = build_with_hints("log(x) = 2", &[100.0], Lang::En).unwrap();
+        assert_eq!(plot.marks.len(), 1);
+        assert!((plot.marks[0].0 - 100.0).abs() < 1e-6);
+        assert!(plot.x_max > 100.0);
+        assert!(
+            plot.curves
+                .iter()
+                .any(|curve| curve.points.iter().any(|(x, _)| *x > 90.0))
+        );
+    }
+
+    #[test]
+    fn plots_trigonometric_curves_and_roots() {
+        let plot = build("sin(x) = 1/2", Lang::En).unwrap();
+        assert_eq!(plot.mode, PlotMode::Equation);
+        assert!(!plot.marks.is_empty());
+        assert!(plot.x_max - plot.x_min < 30.0);
+        assert_eq!(plot.curves.len(), 2);
+    }
+
+    #[test]
+    fn plots_an_exponential_equation() {
+        let root = 5.0_f64.ln();
+        let plot = build_with_hints("e^x = 5", &[root], Lang::En).unwrap();
+        assert_eq!(plot.marks.len(), 1);
+        assert!((plot.marks[0].0 - root).abs() < 1e-6);
     }
 
     #[test]

@@ -125,9 +125,11 @@ jobs:
 
           ### Highlights
 
-          - **Solve equation** — exact linear, quadratic, cubic, quartic and higher-degree equations, radical and rational equations, and linear systems, with step-by-step working and graphs.
-          - **Invert function** — exact inverses of linear, quadratic (two branches with domain and range), fractional, power, reciprocal-power, radical and degree-two rational functions.
-          - **Redesigned desktop UI** — a Solve / Invert mode switch, dedicated domain and range tiles, history tagged by mode, and a graph of a function with its inverse mirrored across `y = x`.
+          - **Logarithms, exponentials and trigonometry** — logarithmic equations (`log(x) = 2`, `ln(x) + ln(x-1) = ln(2)`), exponential equations (`2^x = 8`, `e^x + e^(-x) = 2`) and trigonometric equations with general solutions (`sin(x) = 1/2`, `tan(x) = sqrt(3)`, `sin(x)^2 + cos(x)^2 = 1`).
+          - **Better graphs** — equation and system plots now have readable grids and axis numbers, solution dots exactly where curves cross, separate branches at asymptotes, and a cursor readout of x and y.
+          - Exact linear, quadratic, cubic, quartic and higher-degree equations, radical and rational equations, and linear systems, with step-by-step working.
+          - Function inversion for linear, quadratic (two branches with domain and range), fractional, power, reciprocal-power, radical and degree-two rational functions.
+          - Solve / Invert modes, domain and range tiles, history tagged by mode, and a function graph mirrored across `y = x`.
           - Bilingual Persian (RTL) and English interface with embedded fonts; fully offline.
 
           ### Downloads

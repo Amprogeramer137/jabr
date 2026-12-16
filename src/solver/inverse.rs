@@ -897,6 +897,7 @@ fn make_assignment(func: &Function, plain: &str) -> Assignment {
         approx: Vec::new(),
         complex: false,
         approximate: false,
+        numeric: None,
         multiplicity: None,
     }
 }
