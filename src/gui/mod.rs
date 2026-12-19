@@ -530,7 +530,13 @@ fn run_current(app: &mut CalculatorApp) {
             plot: plot.clone(),
         },
     );
-    app.history.truncate(30);
+    app.history.truncate(20);
+    // Keep graphs for the most recent entries only: each plot owns hundreds
+    // of sampled points, and older entries can rebuild theirs in milliseconds
+    // when reopened from history.
+    for item in app.history.iter_mut().skip(4) {
+        item.plot = None;
+    }
     app.response = Some(response);
     app.plot = plot;
     app.plot_cache.clear();

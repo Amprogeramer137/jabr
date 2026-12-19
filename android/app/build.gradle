@@ -5,7 +5,7 @@ plugins {
 // The app version follows Cargo.toml so the desktop and Android artifacts
 // of one release always carry the same number.
 def cargoToml = rootProject.file("../Cargo.toml")
-def appVersion = "0.5.0"
+def appVersion = "0.5.1"
 def versionPattern = java.util.regex.Pattern.compile('(?m)^version\\s*=\\s*"([^"]+)"')
 if (cargoToml.exists()) {
     def matcher = versionPattern.matcher(cargoToml.text)

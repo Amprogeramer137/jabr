@@ -16,10 +16,10 @@
 //! cached under a compact numeric key so repeated frames do not allocate or
 //! re-shape unchanged labels.
 
-use cosmic_text::fontdb::Database;
+use cosmic_text::fontdb::{Database, Source};
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MATH_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/STIXTwoMath-Regular.otf");
 const PERSIAN_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Regular.ttf");
@@ -38,8 +38,10 @@ static STATE: OnceLock<Mutex<WidthCache>> = OnceLock::new();
 fn state() -> &'static Mutex<WidthCache> {
     STATE.get_or_init(|| {
         let mut db = Database::new();
+        // The bytes are already compiled into the binary; share that slice
+        // instead of making another heap copy of every font.
         for data in [MATH_FONT_DATA, PERSIAN_FONT_DATA, PERSIAN_BOLD_DATA] {
-            db.load_font_data(data.to_vec());
+            let _ = db.load_font_source(Source::Binary(Arc::new(data)));
         }
         Mutex::new(WidthCache {
             system: FontSystem::new_with_locale_and_db("en-US".to_owned(), db),

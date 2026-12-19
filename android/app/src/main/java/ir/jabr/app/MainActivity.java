@@ -21,6 +21,8 @@ import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Offline shell around the Jabr web bundle.
@@ -184,7 +186,15 @@ public class MainActivity extends Activity {
                 InputStream stream = getAssets().open(assetPath);
                 String mime = mimeType(path);
                 String encoding = isTextual(mime) ? "utf-8" : null;
-                return new WebResourceResponse(mime, encoding, stream);
+                WebResourceResponse response =
+                        new WebResourceResponse(mime, encoding, stream);
+                // Always revalidate from the bundled assets so an app update
+                // cannot serve a stale page, while WebView is still allowed to
+                // keep its compiled WebAssembly code cache between launches.
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Cache-Control", "no-cache");
+                response.setResponseHeaders(headers);
+                return response;
             } catch (IOException error) {
                 return empty("text/plain", 404, "Not Found");
             }

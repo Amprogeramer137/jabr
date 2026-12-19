@@ -229,12 +229,21 @@ fn find_roots(f: &Expr, hints: &[f64]) -> Vec<f64> {
         .copied()
         .filter(|x| x.is_finite() && x.abs() < 1e9)
         .collect();
-    scan_roots(f, -24.0, 24.0, 0.05, &mut roots);
-    // A wide, coarse pass catches far-away roots when no exact hint is known
-    // (for example a bare expression passed straight to `build`).  With hints
-    // the window is already anchored, so the extra scan would be wasted work.
-    if hints.is_empty() {
+    if roots.is_empty() {
+        scan_roots(f, -24.0, 24.0, 0.05, &mut roots);
+        // A wide, coarse pass catches far-away roots when no exact hint is
+        // known (for example a bare expression passed straight to `build`).
         scan_roots(f, -200.0, 200.0, 1.0, &mut roots);
+    } else {
+        // The solver already knows the interesting roots.  Scan only around
+        // them, keeping the sample count bounded, so large roots such as
+        // `log(x) = 5` at 100000 do not trigger a needless scan of -24..24.
+        let low = roots.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = roots.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let margin = ((high - low) * 0.35).max(4.0);
+        let span = (high - low) + 2.0 * margin;
+        let step = (span / 720.0).max(0.05);
+        scan_roots(f, low - margin, high + margin, step, &mut roots);
     }
     roots.sort_by(|a, b| a.total_cmp(b));
     roots.dedup_by(|a, b| (*a - *b).abs() <= 1e-5 * (1.0 + a.abs().max(b.abs())));
@@ -351,7 +360,7 @@ fn single(left: &Expr, right: &Expr, hints: &[f64], lang: Lang) -> Option<Plot> 
     let roots = find_roots(&difference, hints);
     let (x_min, x_max) = choose_window(&roots);
 
-    let samples = 320usize;
+    let samples = 300usize;
     let xs: Vec<f64> = (0..=samples)
         .map(|index| x_min + (x_max - x_min) * index as f64 / samples as f64)
         .collect();
@@ -488,7 +497,7 @@ fn bisect_y(f: &Expr, x: f64, mut low: f64, mut high: f64) -> f64 {
 
 /// Find every branch crossing the vertical line x = constant.
 fn roots_in_y(f: &Expr, x: f64, low: f64, high: f64) -> Vec<f64> {
-    let step = (high - low) / 320.0;
+    let step = (high - low) / 200.0;
     let mut roots = Vec::new();
     let mut previous: Option<(f64, f64)> = None;
     let mut y = low;
@@ -575,7 +584,7 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
         .map(|(left, right)| Expr::Sub(Box::new(left.clone()), Box::new(right.clone())))
         .collect();
 
-    let samples = 220usize;
+    let samples = 180usize;
     let x_min = -8.0;
     let x_max = 8.0;
     let step = (x_max - x_min) / samples as f64;
@@ -691,7 +700,7 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
 pub fn build_inverse(input: &str, has_inverse: bool, lang: Lang) -> Option<Plot> {
     let (variable, original) = inverse::function_for_plot(input)?;
 
-    let samples = 360usize;
+    let samples = 300usize;
     let half = 12.0_f64;
     let mut original_points = Vec::with_capacity(samples + 1);
     let mut original_breaks = Vec::new();
