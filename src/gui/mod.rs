@@ -47,10 +47,19 @@ mod widgets;
 use crate::i18n::Lang;
 use crate::plot::{self, Plot};
 use crate::solver::{self, SolveResponse, Status};
-use iced::widget::{column, container, scrollable};
-use iced::{Color, Element, Length, Padding, Task, Theme, application, clipboard, font};
+use iced::widget::{column, container, responsive, scrollable};
+#[cfg(not(target_arch = "wasm32"))]
+use iced::clipboard;
+use iced::{Color, Element, Length, Padding, Task, Theme, application, font};
 use theme::*;
-use widgets::{examples_block, input_card, render_response, sidebar, top_bar};
+use widgets::{
+    compact_header, compact_history, compact_top_bar, examples_block, input_card, render_response,
+    sidebar, top_bar,
+};
+
+/// Below this width the history rail is replaced by an on-demand history
+/// screen and the work column becomes a single phone-friendly stack.
+const COMPACT_WIDTH: f32 = 900.0;
 
 // ------------------------------------------------------------------- mode ---
 
@@ -121,6 +130,10 @@ struct CalculatorApp {
     history: Vec<HistoryItem>,
     show_steps: bool,
     lang: Lang,
+    /// Display value of the last answer copied, so its button can confirm.
+    copied: Option<String>,
+    /// Compact layout only: the history rail is shown as a full screen.
+    show_history: bool,
     captured: bool,
     frames: u32,
 }
@@ -133,10 +146,12 @@ enum Message {
     ClearHistory,
     ToggleSteps(bool),
     ToggleLang,
+    ToggleHistory,
     SetMode(Mode),
     LoadHistory(String, Mode),
     LoadExample(&'static str),
     Insert(&'static str),
+    Backspace,
     Copy(String),
     FontLoaded,
     Hover,
@@ -154,11 +169,11 @@ pub fn run(lang: Lang) -> iced::Result {
         .theme(|_| Theme::Dark)
         .subscription(subscription)
         .window_size((
-            1120.0,
+            1160.0,
             std::env::var("CALC_HEIGHT")
                 .ok()
                 .and_then(|value| value.parse::<f32>().ok())
-                .unwrap_or(840.0),
+                .unwrap_or(860.0),
         ))
         .run_with(move || {
             // `CALC_INPUT` and `CALC_MODE` are development aids for capturing
@@ -192,6 +207,8 @@ pub fn run(lang: Lang) -> iced::Result {
                 input: initial,
                 show_steps: true,
                 lang,
+                copied: None,
+                show_history: false,
                 captured: false,
                 frames: 0,
                 response: None,
@@ -209,6 +226,8 @@ pub fn run(lang: Lang) -> iced::Result {
                     font::load(PERSIAN_FONT_DATA).map(|_| Message::FontLoaded),
                     font::load(PERSIAN_MEDIUM_DATA).map(|_| Message::FontLoaded),
                     font::load(PERSIAN_BOLD_DATA).map(|_| Message::FontLoaded),
+                    // Start ready to type, so the first keystroke lands in the editor.
+                    iced::widget::text_input::focus(widgets::EDITOR_ID),
                 ]),
             )
         })
@@ -216,9 +235,16 @@ pub fn run(lang: Lang) -> iced::Result {
 
 fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
     match message {
-        Message::InputChanged(value) => app.input = value,
-        Message::Solve => run_current(app),
+        Message::InputChanged(value) => {
+            app.input = value;
+            app.copied = None;
+        }
+        Message::Solve => {
+            app.copied = None;
+            run_current(app);
+        }
         Message::Clear => {
+            app.copied = None;
             app.input.clear();
             match app.mode {
                 Mode::Solve => app.solve_input.clear(),
@@ -229,8 +255,10 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
         }
         Message::ClearHistory => app.history.clear(),
         Message::ToggleSteps(value) => app.show_steps = value,
+        Message::ToggleHistory => app.show_history = !app.show_history,
         Message::ToggleLang => {
             app.lang = app.lang.other();
+            app.copied = None;
             // Re-run so the worked solution switches language too.
             if !app.input.trim().is_empty() {
                 run_current(app);
@@ -238,6 +266,8 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
         }
         Message::SetMode(mode) => switch_mode(app, mode),
         Message::LoadHistory(input, mode) => {
+            app.copied = None;
+            app.show_history = false;
             app.mode = mode;
             app.input = input;
             app.response = None;
@@ -245,11 +275,28 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
             run_current(app);
         }
         Message::LoadExample(input) => {
+            app.copied = None;
             app.input = input.to_owned();
             run_current(app);
         }
-        Message::Insert(token) => app.input.push_str(token),
-        Message::Copy(value) => return clipboard::write(value),
+        Message::Insert(token) => {
+            app.copied = None;
+            app.input.push_str(token);
+        }
+        Message::Backspace => {
+            app.copied = None;
+            app.input.pop();
+        }
+        Message::Copy(value) => {
+            app.copied = Some(value.clone());
+            #[cfg(target_arch = "wasm32")]
+            {
+                web::copy_to_clipboard(&value);
+                return Task::none();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            return clipboard::write(value);
+        }
         Message::FontLoaded => {}
         // The canvas keeps its own hover state; this message only asks for a
         // redraw so the crosshair follows the cursor.
@@ -283,10 +330,18 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
 }
 
 fn subscription(app: &CalculatorApp) -> iced::Subscription<Message> {
+    // Esc clears the editor from anywhere in the window.
+    let escape = iced::keyboard::on_key_press(|key, _modifiers| match key {
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => Some(Message::Clear),
+        _ => None,
+    });
     if app.captured || !capture_enabled() {
-        iced::Subscription::none()
+        escape
     } else {
-        iced::window::frames().map(|_| Message::Capture)
+        iced::Subscription::batch([
+            escape,
+            iced::window::frames().map(|_| Message::Capture),
+        ])
     }
 }
 
@@ -306,6 +361,7 @@ fn switch_mode(app: &mut CalculatorApp, mode: Mode) {
         Mode::Inverse => app.inverse_input = app.input.clone(),
     }
     app.mode = mode;
+    app.copied = None;
     app.input = match mode {
         Mode::Solve => app.solve_input.clone(),
         Mode::Inverse => app.inverse_input.clone(),
@@ -369,6 +425,22 @@ fn run_current(app: &mut CalculatorApp) {
 // ------------------------------------------------------------------- view ---
 
 fn view(app: &CalculatorApp) -> Element<'_, Message> {
+    // The same state drives two layouts: the wide desktop window (history
+    // rail beside the work column) and a compact stack for phones, narrow
+    // browser windows and Android WebView.  `responsive` reports the real
+    // available size, so no platform flag is needed.
+    responsive(move |size| {
+        let compact = size.width < COMPACT_WIDTH;
+        if compact {
+            compact_view(app)
+        } else {
+            desktop_view(app)
+        }
+    })
+    .into()
+}
+
+fn desktop_view(app: &CalculatorApp) -> Element<'_, Message> {
     container(dir_row(app.lang, vec![sidebar(app), main_area(app)]).height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -376,27 +448,88 @@ fn view(app: &CalculatorApp) -> Element<'_, Message> {
         .into()
 }
 
-fn main_area(app: &CalculatorApp) -> Element<'_, Message> {
-    let lang = app.lang;
+/// Phone layout: a small header, then either the history screen or the work
+/// column with the same cards as the desktop view.
+fn compact_view(app: &CalculatorApp) -> Element<'_, Message> {
+    let content = if app.show_history {
+        compact_history(app)
+    } else {
+        compact_main(app)
+    };
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(root_box)
+        .into()
+}
 
-    // `CALC_COMPACT` is a development aid for screenshots on small displays:
-    // it hides the chrome above the answer so the result, graph and steps fit.
-    let compact = std::env::var_os("CALC_COMPACT").is_some();
-    let mut body = if compact {
+fn compact_main(app: &CalculatorApp) -> Element<'_, Message> {
+    let mut body = column![
+        compact_header(app),
+        compact_top_bar(app),
+        input_card(app, true),
+        examples_block(app, true),
+    ]
+    .spacing(14)
+    .width(Length::Fill);
+
+    if let Some(response) = &app.response {
+        body = body.push(render_response(
+            app,
+            response,
+            app.show_steps,
+            app.plot.as_ref(),
+            true,
+        ));
+    }
+
+    // Keep a small inset for the scroll rail, like the desktop body.
+    let body = body.padding(Padding {
+        top: 0.0,
+        right: 12.0,
+        bottom: 20.0,
+        left: 0.0,
+    });
+    container(scrollable(body).height(Length::Fill).style(scroll_style))
+        .padding(Padding {
+            top: 14.0,
+            right: 10.0,
+            bottom: 8.0,
+            left: 14.0,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// Development hook for desktop screenshots (`CALC_COMPACT=1`): hides the
+/// chrome above the answer so the result, graph and steps fit in a short
+/// window.  It has no effect on the compact layout or the web build.
+fn compact_screenshot_mode() -> bool {
+    cfg!(not(target_arch = "wasm32")) && std::env::var_os("CALC_COMPACT").is_some()
+}
+
+fn main_area(app: &CalculatorApp) -> Element<'_, Message> {
+    let compact_chrome = compact_screenshot_mode();
+    let mut body = if compact_chrome {
         column![].spacing(18).width(Length::Fill)
     } else {
-        column![top_bar(app), input_card(app), examples_block(app),]
-            .spacing(18)
-            .width(Length::Fill)
+        column![
+            top_bar(app),
+            input_card(app, false),
+            examples_block(app, false),
+        ]
+        .spacing(18)
+        .width(Length::Fill)
     };
 
     if let Some(response) = &app.response {
         body = body.push(render_response(
-            lang,
-            app.mode,
+            app,
             response,
             app.show_steps,
             app.plot.as_ref(),
+            false,
         ));
     }
 
@@ -418,6 +551,23 @@ fn main_area(app: &CalculatorApp) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+// -------------------------------------------------------------- web bridge ---
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        /// Defined in `web/index.html`; uses the Android native bridge when
+        /// present and falls back to `navigator.clipboard` / `execCommand`.
+        #[wasm_bindgen(js_name = "jabrCopy")]
+        fn js_jabr_copy(value: &str);
+    }
+
+    pub fn copy_to_clipboard(value: &str) {
+        js_jabr_copy(value);
+    }
 }
 
 // ----------------------------------------------------------------- summary ---

@@ -95,10 +95,82 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-wasm
+
+      - name: Install wasm-bindgen CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(awk '
+            $0 == "name = \"wasm-bindgen\"" { found = 1; next }
+            found && /^version = / { gsub(/version = "|"/, ""); print; exit }
+          ' Cargo.lock)
+          NAME="wasm-bindgen-${VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${VERSION}/${NAME}.tar.gz" -o /tmp/wb.tar.gz
+          tar -xzf /tmp/wb.tar.gz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/${NAME}" >> "$GITHUB_PATH"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build-tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build web bundle
+        run: scripts/build-web.sh dist/web
+
+      - name: Stage web assets
+        run: |
+          set -euo pipefail
+          rm -rf android/app/src/main/assets/web
+          mkdir -p android/app/src/main/assets/web
+          cp -R dist/web/. android/app/src/main/assets/web/
+
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Package APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/release/app-release.apk "artifacts/jabr-v${VERSION}-android.apk"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: artifacts/*
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,13 +193,14 @@ jobs:
           cat > notes.md <<'EOF'
           ## Jabr __VER__
 
-          Native builds for Windows, macOS and Linux. These binaries are standalone: no Rust toolchain or extra runtime is required.
+          Native builds for Windows, macOS and Linux, plus an installable Android APK. These binaries are standalone: no Rust toolchain or extra runtime is required.
 
           ### Highlights
 
+          - **Android APK** — `jabr-v__VER__-android.apk` is a self-contained, fully offline app (Android 8.0+). The interface adapts to phone widths with an on-demand history screen and a built-in math keypad for touch input.
+          - **Responsive layout** — the same Rust/Iced code renders the desktop twin-pane window on wide screens and a single-column phone layout below 900 px.
           - **Logarithms, exponentials and trigonometry** — logarithmic equations (`log(x) = 2`, `ln(x) + ln(x-1) = ln(2)`), exponential equations (`2^x = 8`, `e^x + e^(-x) = 2`) and trigonometric equations with general solutions (`sin(x) = 1/2`, `tan(x) = sqrt(3)`, `sin(x)^2 + cos(x)^2 = 1`).
           - **Better graphs** — equation and system plots now have readable grids and axis numbers, solution dots exactly where curves cross, separate branches at asymptotes, and a cursor readout of x and y.
-          - **Faster rendering** — systems that are polynomial in y are plotted from closed-form roots, and the canvas no longer copies its points on every frame, so graphs appear instantly and the window stays smooth.
           - Exact linear, quadratic, cubic, quartic and higher-degree equations, radical and rational equations, and linear systems, with step-by-step working.
           - Function inversion for linear, quadratic (two branches with domain and range), fractional, power, reciprocal-power, radical and degree-two rational functions.
           - Solve / Invert modes, domain and range tiles, history tagged by mode, and a function graph mirrored across `y = x`.
@@ -135,13 +208,16 @@ jobs:
 
           ### Downloads
 
-          | OS | Archive |
+          | Platform | Archive |
           | --- | --- |
+          | Android 8.0+ | `jabr-v__VER__-android.apk` |
           | Windows 10/11 x64 | `jabr-v__VER__-windows-x86_64.zip` |
           | macOS Apple Silicon | `jabr-v__VER__-macos-aarch64.tar.gz` |
           | macOS Intel | `jabr-v__VER__-macos-x86_64.tar.gz` |
           | Linux x86_64 | `jabr-v__VER__-linux-x86_64.tar.gz` |
           | Linux aarch64 | `jabr-v__VER__-linux-aarch64.tar.gz` |
+
+          **Android users:** copy `jabr-v__VER__-android.apk` to your phone and open it; allow installation from unknown sources when prompted. The app needs Android 8.0 or newer and works completely offline.
 
           **Windows users:** extract the ZIP, then double-click `jabr.exe`. If SmartScreen warns about an unsigned file, choose *More info → Run anyway*; verify the SHA-256 against `checksums.txt` with `Get-FileHash`. In PowerShell run `.\jabr.exe` (the `.\` prefix matters). Full setup and troubleshooting: [README (Persian)](https://github.com/amirHosseinM-7/jabr/blob/__TAG__/README.md) · [English guide](https://github.com/amirHosseinM-7/jabr/blob/__TAG__/README.en.md).
 

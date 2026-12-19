@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Jabr" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/jabr_bg</item>
+        <item name="android:statusBarColor">@color/jabr_bg</item>
+        <item name="android:navigationBarColor">@color/jabr_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">@color/jabr_accent</item>
+    </style>
+</resources>

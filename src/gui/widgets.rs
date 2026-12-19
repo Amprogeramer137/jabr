@@ -11,99 +11,197 @@ use crate::solver::{Assignment, SolveResponse, Status};
 use iced::alignment::Horizontal;
 use iced::border::Radius;
 use iced::widget::container::Style as BoxStyle;
-use iced::widget::{Space, button, column, container, scrollable, text_input};
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::widget::{Column, Row, Space, button, column, container, scrollable, text_input};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
-pub(super) fn sidebar(app: &CalculatorApp) -> Element<'_, Message> {
+/// Widget id of the equation editor, used to focus it on launch.
+pub(super) const EDITOR_ID: &str = "jabr-editor";
+
+// ---------------------------------------------------------------- helpers ---
+
+/// A section heading: accent dot, bold small-caps label and a flexible rest.
+fn section_header<'a>(
+    lang: Lang,
+    color: Color,
+    title: &str,
+    rest: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut items: Vec<Element<'a, Message>> = vec![
+        dot(color, 6.0),
+        tight_ui_bold(lang, title, 10.5, FAINT),
+    ];
+    items.extend(rest);
+    dir_row(lang, items)
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// A compact numeric count badge.
+fn count_badge<'a>(lang: Lang, value: &str) -> Element<'a, Message> {
+    container(tight_ui_bold(lang, value, 10.0, DIM))
+        .padding([1, 6])
+        .style(|_| BoxStyle {
+            background: Some(Background::Color(SURFACE_2)),
+            border: Border {
+                color: BORDER_SOFT,
+                width: 1.0,
+                radius: Radius::from(8.0),
+            },
+            ..BoxStyle::default()
+        })
+        .into()
+}
+
+/// A small pill tag used for qualifiers (approx, multiplicity, …).
+fn tag<'a>(lang: Lang, value: &str, color: Color, background: Color, border: Color) -> Element<'a, Message> {
+    container(tight_ui_bold(lang, value, 10.0, color))
+        .padding([2, 8])
+        .style(move |_| BoxStyle {
+            background: Some(Background::Color(background)),
+            border: Border {
+                color: border,
+                width: 1.0,
+                radius: Radius::from(8.0),
+            },
+            ..BoxStyle::default()
+        })
+        .into()
+}
+
+// ---------------------------------------------------------------- sidebar ---
+
+/// Brand lockup: a monogram tile and the application name.  The tagline is
+/// kept on wide screens and dropped in the phone header.
+fn brand<'a>(app: &CalculatorApp, compact: bool) -> Element<'a, Message> {
     let lang = app.lang;
     let accent = app.mode.accent();
 
-    // Brand block: a monogram tile plus the application name.
-    let mark = container(tight_math("\u{2211}", 19.0, accent))
-        .padding([7, 9])
-        .style(move |_| BoxStyle {
-            background: Some(Background::Color(app.mode.accent_deep())),
-            border: Border {
-                color: app.mode.accent_border(),
-                width: 1.0,
-                radius: Radius::from(12.0),
-            },
-            ..BoxStyle::default()
-        });
+    let mark = container(tight_math(
+        "\u{2211}",
+        if compact { 17.0 } else { 19.0 },
+        accent,
+    ))
+    .padding(if compact { [5, 7] } else { [7, 9] })
+    .style(glyph_tile(
+        accent,
+        app.mode.accent_border(),
+        if compact { 30.0 } else { 36.0 },
+    ));
 
-    let brand = dir_row(
+    let title = tight_ui_bold(
         lang,
-        vec![
-            mark.into(),
-            column![
-                fill(
-                    prose(lang, i18n::pick_str(lang, "جبر", "Jabr"))
-                        .size(17)
-                        .color(TEXT),
-                ),
-                fill(
-                    prose(
-                        lang,
-                        i18n::pick_str(
-                            lang,
-                            "حل‌کنندهٔ معادله و وارون تابع",
-                            "Equation & inverse-function solver",
-                        ),
-                    )
-                    .size(11)
-                    .color(FAINT),
-                ),
-            ]
-            .spacing(2)
-            .width(Length::Fill)
-            .into(),
-        ],
-    )
-    .spacing(10)
-    .align_y(Alignment::Center);
-
-    let mut items = column![
-        brand,
-        divider(),
-        dir_row(
+        i18n::pick_str(lang, "جبر", "Jabr"),
+        if compact { 16.0 } else { 17.0 },
+        TEXT,
+    );
+    let title: Element<'a, Message> = container(title)
+        .width(Length::Fill)
+        .align_x(if lang.is_rtl() {
+            Horizontal::Right
+        } else {
+            Horizontal::Left
+        })
+        .into();
+    let mut titles = column![title];
+    if !compact {
+        titles = titles.push(fill(
             lang,
-            vec![
-                fill(label(lang, i18n::pick_str(lang, "تاریخچه", "HISTORY")).color(FAINT)),
-                button(tight_ui(
-                    lang,
-                    i18n::pick_str(lang, "پاک کن", "clear"),
-                    11.0,
-                    FAINT
-                ))
-                .padding([4, 8])
-                .style(ghost_button)
-                .on_press(Message::ClearHistory)
-                .into(),
-            ],
-        )
-    ]
-    .spacing(16)
-    .width(Length::Fill);
-
-    if app.history.is_empty() {
-        items = items.push(fill(
             prose(
                 lang,
                 i18n::pick_str(
                     lang,
-                    "محاسبه‌های تو اینجا می‌مانند.",
-                    "Your calculations appear here.",
+                    "حل‌کنندهٔ معادله و وارون تابع",
+                    "Equation & inverse solver",
                 ),
             )
-            .size(12)
+            .size(11)
             .color(FAINT),
         ));
     }
+    let titles = titles
+        .spacing(if compact { 0 } else { 2 })
+        .width(Length::Fill);
 
+    dir_row(lang, vec![mark.into(), titles.into()])
+        .spacing(if compact { 9 } else { 11 })
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn clear_history_button<'a>(app: &CalculatorApp) -> Element<'a, Message> {
+    let lang = app.lang;
+    button(tight_ui(
+        lang,
+        i18n::pick_str(lang, "پاک کن", "clear"),
+        10.5,
+        FAINT,
+    ))
+    .padding([6, 10])
+    .style(ghost_button)
+    .on_press(Message::ClearHistory)
+    .into()
+}
+
+fn history_heading<'a>(app: &CalculatorApp) -> Element<'a, Message> {
+    let lang = app.lang;
+    let mut rest: Vec<Element<'a, Message>> = vec![];
+    if !app.history.is_empty() {
+        rest.push(count_badge(lang, &app.history.len().to_string()));
+        rest.push(Space::new(Length::Fill, Length::Shrink).into());
+        rest.push(clear_history_button(app));
+    }
+    section_header(
+        lang,
+        FAINT,
+        i18n::pick_str(lang, "تاریخچه", "HISTORY"),
+        rest,
+    )
+}
+
+fn history_body<'a>(app: &'a CalculatorApp) -> Element<'a, Message> {
+    let lang = app.lang;
+    if app.history.is_empty() {
+        return column![
+            fill_math(lang, tight_math_text("\u{2211}", 38.0, SURFACE_3)),
+            Space::new(Length::Shrink, Length::Fixed(4.0)),
+            fill(
+                lang,
+                prose(
+                    lang,
+                    rtl_marked(lang, i18n::pick_str(lang, "هنوز چیزی محاسبه نشده", "Nothing calculated yet")),
+                )
+                .size(12.5)
+                .color(DIM),
+            ),
+            fill(
+                lang,
+                prose(
+                    lang,
+                    rtl_marked(lang, i18n::pick_str(
+                        lang,
+                        "معادله‌ات را بنویس تا پاسخ و مرحله‌هایش اینجا بماند.",
+                        "Type an equation and its answer and steps will stay here.",
+                    )),
+                )
+                .size(11.5)
+                .line_height(1.5)
+                .color(FAINT),
+            ),
+        ]
+        .spacing(4)
+        .width(Length::Fill)
+        .padding([14, 2])
+        .into();
+    }
+
+    let mut list = column![].spacing(4).width(Length::Fill);
     for item in &app.history {
         let item_accent = item.mode.accent();
-        let badge = container(tight_math(item.mode.glyph(), 11.0, item_accent))
-            .padding([2, 6])
+        let active = item.mode == app.mode && item.input == app.input.trim();
+
+        let badge = container(tight_math(item.mode.glyph(), 10.5, item_accent))
+            .padding([3, 6])
             .style(move |_| BoxStyle {
                 background: Some(Background::Color(item.mode.accent_deep())),
                 border: Border {
@@ -119,74 +217,291 @@ pub(super) fn sidebar(app: &CalculatorApp) -> Element<'_, Message> {
                 lang,
                 vec![
                     badge.into(),
-                    fill(math(mathfmt::pretty(&item.input)).size(13).color(TEXT)),
+                    fill_math(
+                        lang,
+                        math(mathfmt::pretty(&item.input))
+                            .size(12.5)
+                            .color(if active { TEXT } else { DIM }),
+                    ),
                 ],
             )
             .spacing(7)
             .align_y(Alignment::Center),
-            fill(
+            fill_math(
+                lang,
                 math(mathfmt::pretty(&item.summary))
-                    .size(14)
+                    .size(13.5)
                     .color(if item.solved { ANSWER } else { AMBER }),
             ),
         ]
         .spacing(5)
         .width(Length::Fill);
 
-        items = items.push(
+        list = list.push(
             button(entry)
-                .padding([8, 10])
+                .padding([11, 10])
                 .width(Length::Fill)
-                .style(history_button)
+                .style(history_button(item_accent, active))
                 .on_press(Message::LoadHistory(item.input.clone(), item.mode)),
         );
     }
-
-    let items = items.padding(Padding {
-        top: 0.0,
-        right: 10.0,
-        bottom: 4.0,
-        left: 0.0,
-    });
-    container(scrollable(items).height(Length::Fill).style(scroll_style))
-        .width(262)
-        .height(Length::Fill)
-        .padding([24, 18])
-        .style(sidebar_box)
-        .into()
+    list.into()
 }
 
-pub(super) fn top_bar(app: &CalculatorApp) -> Element<'_, Message> {
+/// Phone header: brand, a button that opens history and the language switch.
+pub(super) fn compact_header<'a>(app: &CalculatorApp) -> Element<'a, Message> {
     let lang = app.lang;
-
-    let steps_toggle = button(tight_ui(
-        lang,
-        i18n::pick_str(lang, "مرحله‌ها", "Steps"),
-        12.0,
-        if app.show_steps { ACCENT } else { FAINT },
-    ))
-    .padding([7, 12])
-    .style(if app.show_steps {
-        chip_active
+    let history_label = if app.history.is_empty() {
+        i18n::pick(lang, "تاریخچه", "History")
     } else {
-        chip_button
-    })
-    .on_press(Message::ToggleSteps(!app.show_steps));
+        i18n::pick(
+            lang,
+            format!("تاریخچه {}", app.history.len()),
+            format!("History {}", app.history.len()),
+        )
+    };
+    let history_button = button(tight_ui_bold(lang, &history_label, 11.5, DIM))
+        .padding([10, 12])
+        .style(ghost_button)
+        .on_press(Message::ToggleHistory);
 
-    let language_toggle = button(tight_ui(
+    let language_toggle = button(tight_ui_bold(
         lang,
         i18n::pick_str(lang, "English", "فارسی"),
-        12.0,
+        11.5,
         DIM,
     ))
-    .padding([7, 12])
+    .padding([10, 12])
     .style(ghost_button)
     .on_press(Message::ToggleLang);
 
     dir_row(
         lang,
         vec![
-            mode_switch(app),
+            brand(app, true),
+            history_button.into(),
+            language_toggle.into(),
+        ],
+    )
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Phone top bar: a full-width mode switch and the steps toggle.
+pub(super) fn compact_top_bar<'a>(app: &'a CalculatorApp) -> Element<'a, Message> {
+    let lang = app.lang;
+    let accent = app.mode.accent();
+    let steps_on = app.show_steps;
+    let steps_toggle = button(
+        compact_row(
+            lang,
+            vec![
+                dot(if steps_on { accent } else { FAINT }, 6.0),
+                tight_ui_bold(
+                    lang,
+                    i18n::pick_str(lang, "مرحله‌ها", "Steps"),
+                    11.5,
+                    if steps_on { TEXT } else { DIM },
+                ),
+            ],
+        )
+        .spacing(7),
+    )
+    .padding([10, 12])
+    .style(move |theme, status| {
+        if steps_on {
+            chip_active(accent)(theme, status)
+        } else {
+            chip_button(theme, status)
+        }
+    })
+    .on_press(Message::ToggleSteps(!app.show_steps));
+
+    dir_row(lang, vec![mode_switch(app, true), steps_toggle.into()])
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// Phone layout: the history rail as a full screen with a back button.
+pub(super) fn compact_history<'a>(app: &'a CalculatorApp) -> Element<'a, Message> {
+    let lang = app.lang;
+    let arrow = if lang.is_rtl() { "\u{2192}" } else { "\u{2190}" };
+    let back = button(
+        compact_row(
+            lang,
+            vec![
+                tight_math(arrow, 15.0, TEXT),
+                tight_ui_bold(lang, i18n::pick_str(lang, "بازگشت", "Back"), 12.5, TEXT),
+            ],
+        )
+        .spacing(6),
+    )
+    .padding([10, 12])
+    .style(ghost_button)
+    .on_press(Message::ToggleHistory);
+
+    let mut header_rest: Vec<Element<'a, Message>> = Vec::new();
+    if !app.history.is_empty() {
+        header_rest.push(count_badge(lang, &app.history.len().to_string()));
+        header_rest.push(Space::new(Length::Fill, Length::Shrink).into());
+        header_rest.push(clear_history_button(app));
+    }
+    let title = section_header(
+        lang,
+        FAINT,
+        i18n::pick_str(lang, "تاریخچه", "HISTORY"),
+        header_rest,
+    );
+    let top = dir_row(lang, vec![back.into(), title])
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+    let body = scrollable(
+        container(history_body(app)).padding(Padding {
+            top: 0.0,
+            right: 8.0,
+            bottom: 8.0,
+            left: 0.0,
+        }),
+    )
+    .height(Length::Fill)
+    .style(scroll_style);
+
+    container(
+        column![top, divider(), body]
+            .spacing(12)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .padding(Padding {
+        top: 14.0,
+        right: 10.0,
+        bottom: 14.0,
+        left: 16.0,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+pub(super) fn sidebar(app: &CalculatorApp) -> Element<'_, Message> {
+    let lang = app.lang;
+    let tip = container(
+        column![
+            dir_row(
+                lang,
+                vec![
+                    dot(ACCENT, 5.0),
+                    tight_ui_bold(
+                        lang,
+                        i18n::pick_str(lang, "میان‌بر", "SHORTCUT"),
+                        10.0,
+                        FAINT
+                    ),
+                ],
+            )
+            .spacing(6),
+            fill(lang,
+            prose(
+                    lang,
+                    rtl_marked(lang, i18n::pick_str(
+                        lang,
+                        "Enter را بزن تا حل شود؛ Esc ورودی را پاک می‌کند.",
+                        "Press Enter to solve; Esc clears the input.",
+                    )),
+                )
+                .size(11.5)
+                .line_height(1.45)
+                .color(FAINT),
+            ),
+        ]
+        .spacing(5)
+        .width(Length::Fill),
+    )
+    .padding([10, 11])
+    .width(Length::Fill)
+    .style(tray_box);
+
+    let header_padding = Padding {
+        top: 0.0,
+        right: 10.0,
+        bottom: 0.0,
+        left: 0.0,
+    };
+    let content = column![
+        brand(app, false),
+        divider(),
+        container(history_heading(app)).padding(header_padding),
+        scrollable(container(history_body(app)).padding(Padding {
+            top: 0.0,
+            right: 6.0,
+            bottom: 4.0,
+            left: 0.0,
+        }))
+        .height(Length::Fill)
+        .style(scroll_style),
+        divider(),
+        tip,
+    ]
+    .spacing(14)
+    .width(Length::Fill);
+
+    container(content)
+        .width(272)
+        .height(Length::Fill)
+        .padding([22, 18])
+        .style(sidebar_box)
+        .into()
+}
+
+// ---------------------------------------------------------------- top bar ---
+
+pub(super) fn top_bar(app: &CalculatorApp) -> Element<'_, Message> {
+    let lang = app.lang;
+    let accent = app.mode.accent();
+
+    let steps_on = app.show_steps;
+    let steps_toggle = button(
+        compact_row(
+            lang,
+            vec![
+                dot(if steps_on { accent } else { FAINT }, 6.0),
+                tight_ui_bold(
+                    lang,
+                    i18n::pick_str(lang, "مرحله‌ها", "Steps"),
+                    11.5,
+                    if steps_on { TEXT } else { DIM },
+                ),
+            ],
+        )
+        .spacing(7),
+    )
+    .padding([8, 12])
+    .style(move |theme, status| {
+        if steps_on {
+            chip_active(accent)(theme, status)
+        } else {
+            chip_button(theme, status)
+        }
+    })
+    .on_press(Message::ToggleSteps(!app.show_steps));
+
+    let language_toggle = button(tight_ui_bold(
+        lang,
+        i18n::pick_str(lang, "English", "فارسی"),
+        11.5,
+        DIM,
+    ))
+    .padding([8, 12])
+    .style(ghost_button)
+    .on_press(Message::ToggleLang);
+
+    dir_row(
+        lang,
+        vec![
+            mode_switch(app, false),
             Space::new(Length::Fill, Length::Shrink).into(),
             steps_toggle.into(),
             language_toggle.into(),
@@ -197,39 +512,62 @@ pub(super) fn top_bar(app: &CalculatorApp) -> Element<'_, Message> {
     .into()
 }
 
-fn mode_switch(app: &CalculatorApp) -> Element<'_, Message> {
+fn mode_switch(app: &CalculatorApp, wide: bool) -> Element<'_, Message> {
     let lang = app.lang;
     let tabs: Vec<Element<'_, Message>> = vec![
-        mode_tab(lang, Mode::Solve, app.mode == Mode::Solve),
-        mode_tab(lang, Mode::Inverse, app.mode == Mode::Inverse),
+        mode_tab(lang, Mode::Solve, app.mode == Mode::Solve, wide),
+        mode_tab(lang, Mode::Inverse, app.mode == Mode::Inverse, wide),
     ];
-    let row = compact_row(lang, tabs).spacing(4);
-    container(row).padding(4).style(switch_track).into()
+    let mut row = compact_row(lang, tabs).spacing(4);
+    if wide {
+        row = row.width(Length::Fill);
+    }
+    let mut track = container(row).padding(4).style(switch_track);
+    if wide {
+        track = track.width(Length::Fill);
+    }
+    track.into()
 }
 
-fn mode_tab<'a>(lang: Lang, mode: Mode, active: bool) -> Element<'a, Message> {
+fn mode_tab<'a>(lang: Lang, mode: Mode, active: bool, wide: bool) -> Element<'a, Message> {
     let accent = mode.accent();
     let label_text = match mode {
         Mode::Solve => i18n::pick_str(lang, "حل معادله", "Solve"),
         Mode::Inverse => i18n::pick_str(lang, "وارون تابع", "Invert"),
     };
-    let content = compact_row(
+    let row = compact_row(
         lang,
         vec![
             tight_math(mode.glyph(), 14.0, if active { accent } else { FAINT }),
-            tight_ui(lang, label_text, 12.0, if active { TEXT } else { DIM }),
+            tight_ui_bold(lang, label_text, 12.0, if active { TEXT } else { DIM }),
         ],
     )
     .spacing(6);
 
-    button(content)
-        .padding([7, 12])
+    // On phones each tab stretches to half the track so the whole control is
+    // an easy touch target.
+    let content: Element<'a, Message> = if wide {
+        container(row)
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .into()
+    } else {
+        row.into()
+    };
+
+    let mut tab = button(content)
+        .padding([if wide { 10.0 } else { 8.0 }, 14.0])
         .style(move |theme, status| tab_button(theme, status, active, accent))
-        .on_press(Message::SetMode(mode))
-        .into()
+        .on_press(Message::SetMode(mode));
+    if wide {
+        tab = tab.width(Length::Fill);
+    }
+    tab.into()
 }
 
-pub(super) fn input_card(app: &CalculatorApp) -> Element<'_, Message> {
+// -------------------------------------------------------------- input card ---
+
+pub(super) fn input_card(app: &CalculatorApp, compact: bool) -> Element<'_, Message> {
     let lang = app.lang;
     let mode = app.mode;
     let accent = mode.accent();
@@ -246,106 +584,300 @@ pub(super) fn input_card(app: &CalculatorApp) -> Element<'_, Message> {
         Mode::Solve => i18n::pick_str(lang, "حل کن", "Solve"),
         Mode::Inverse => i18n::pick_str(lang, "وارون کن", "Invert"),
     };
-    let hint = match mode {
-        Mode::Solve => i18n::pick_str(lang, "برای حل Enter را بزنید", "enter to solve"),
-        Mode::Inverse => i18n::pick_str(lang, "برای وارون‌کردن Enter را بزنید", "enter to invert"),
+    let hint = if compact {
+        match mode {
+            Mode::Solve => i18n::pick_str(lang, "دکمهٔ حل کن را بزن", "tap Solve"),
+            Mode::Inverse => i18n::pick_str(lang, "دکمهٔ وارون کن را بزن", "tap Invert"),
+        }
+    } else {
+        match mode {
+            Mode::Solve => i18n::pick_str(lang, "برای حل Enter را بزنید", "press Enter to solve"),
+            Mode::Inverse => {
+                i18n::pick_str(lang, "برای وارون‌کردن Enter را بزنید", "press Enter to invert")
+            }
+        }
     };
 
-    // The input line is typeset in the same MATH face as the results, so the
-    // equation keeps its mathematical shape while it is being typed.  It stays
-    // left-aligned in both languages: equations are read left to right.
-    let editor = text_input(placeholder, &app.input)
+    let header_rest: Vec<Element<'_, Message>> = if compact {
+        vec![]
+    } else {
+        vec![
+            Space::new(Length::Fill, Length::Shrink).into(),
+            pill(lang, "Enter", DIM, TRAY, BORDER_SOFT),
+        ]
+    };
+    let header = section_header(lang, accent, label_text, header_rest);
+
+    // The input uses Vazirmatn for consistent Persian/Latin rendering.
+    // Persian UI is RTL, so align the editor to the right in Persian mode.
+    let mut editor = text_input(placeholder, &app.input)
+        .id(EDITOR_ID)
         .on_input(Message::InputChanged)
         .on_submit(Message::Solve)
-        .padding([14, 16])
-        .size(22)
-        .font(MATH_FONT)
-        .align_x(Horizontal::Left)
+        .padding(if compact { [14, 12] } else { [14, 16] })
+        .size(if compact { 20 } else { 22 })
+        .font(PERSIAN_FONT)
         .style(input_box(accent))
         .width(Length::Fill);
+    editor = if lang.is_rtl() {
+        editor.align_x(Horizontal::Right)
+    } else {
+        editor.align_x(Horizontal::Left)
+    };
 
-    let mut insert_items: Vec<Element<'_, Message>> = vec![tight_ui(
-        lang,
-        i18n::pick_str(lang, "درج", "INSERT"),
-        11.0,
-        FAINT,
-    )];
-    let mut tokens: Vec<(&'static str, &'static str)> = Vec::new();
-    if mode == Mode::Inverse {
-        tokens.push(("f(x)", "f(x) = "));
-    }
-    tokens.extend([
-        ("x", "x"),
-        ("x\u{00b2}", "^2"),
-        ("x\u{00b3}", "^3"),
-        ("\u{221a}", "sqrt("),
-        ("(", "("),
-        (")", ")"),
-        ("=", "="),
-        ("+", "+"),
-        ("\u{2212}", "-"),
-        ("\u{00d7}", "*"),
-        ("\u{00f7}", "/"),
-    ]);
-    if mode == Mode::Solve {
-        tokens.insert(1, ("y", "y"));
-    }
-    for (display, inserted) in tokens {
-        insert_items.push(
-            button(tight_math(display, 16.0, TEXT))
-                .padding([4, 10])
-                .style(chip_button)
-                .on_press(Message::Insert(inserted))
-                .into(),
-        );
-    }
-    let quick_insert = chip_row(lang, insert_items).spacing(6);
+    let prompt = container(tight_math(mode.glyph(), 17.0, accent))
+        .padding(if compact { [10, 10] } else { [14, 12] })
+        .style(glyph_tile(
+            accent,
+            mode.accent_border(),
+            if compact { 38.0 } else { 40.0 },
+        ));
 
-    let controls = dir_row(
+    let editor_row = dir_row(lang, vec![prompt.into(), editor.into()])
+        .spacing(if compact { 8 } else { 10 })
+        .align_y(Alignment::Center);
+
+    let keys_area: Element<'_, Message> = if compact {
+        keypad(lang, mode, accent)
+    } else {
+        let mut row_one: Vec<(&'static str, &'static str)> = Vec::new();
+        if mode == Mode::Inverse {
+            row_one.push(("f(x)", "f(x) = "));
+        } else {
+            row_one.push(("x", "x"));
+            row_one.push(("y", "y"));
+        }
+        row_one.extend([
+            ("x\u{00b2}", "^2"),
+            ("x\u{00b3}", "^3"),
+            ("\u{221a}", "sqrt("),
+            ("(", "("),
+            (")", ")"),
+        ]);
+        let row_two: [(&'static str, &'static str); 5] = [
+            ("=", "="),
+            ("+", "+"),
+            ("\u{2212}", "-"),
+            ("\u{00d7}", "*"),
+            ("\u{00f7}", "/"),
+        ];
+
+        let keys = |tokens: &[(&'static str, &'static str)]| -> Vec<Element<'_, Message>> {
+            tokens
+                .iter()
+                .map(|(display, inserted)| {
+                    button(tight_math(display, 15.5, TEXT))
+                        .padding([6, 11])
+                        .style(key_button(accent))
+                        .on_press(Message::Insert(inserted))
+                        .into()
+                })
+                .collect()
+        };
+
+        container(
+            column![
+                dir_row(
+                    lang,
+                    vec![tight_ui_bold(
+                        lang,
+                        i18n::pick_str(lang, "درج سریع", "QUICK INSERT"),
+                        10.0,
+                        FAINT,
+                    )],
+                ),
+                chip_row(lang, keys(&row_one)).spacing(6),
+                chip_row(lang, keys(&row_two)).spacing(6),
+            ]
+            .spacing(7)
+            .width(Length::Fill),
+        )
+        .padding([10, 12])
+        .width(Length::Fill)
+        .style(tray_box)
+        .into()
+    };
+
+    let primary_row = compact_row(
         lang,
         vec![
-            button(tight_ui(lang, action, 14.0, BG))
-                .padding([12, 24])
-                .style(primary_button(accent))
-                .on_press(Message::Solve)
-                .into(),
-            button(tight_ui(
-                lang,
-                i18n::pick_str(lang, "پاک کردن", "Clear"),
-                14.0,
-                DIM,
-            ))
-            .padding([12, 18])
-            .style(ghost_button)
-            .on_press(Message::Clear)
-            .into(),
-            Space::new(Length::Fill, Length::Shrink).into(),
-            fill(ui(lang, hint).size(11).color(FAINT)),
+            tight_ui_bold(lang, action, 14.0, BG),
+            tight_math("\u{21b5}", 14.0, BG),
         ],
     )
-    .spacing(10)
-    .align_y(Alignment::Center);
+    .spacing(7);
+    let primary_content: Element<'_, Message> = if compact {
+        container(primary_row)
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .into()
+    } else {
+        primary_row.into()
+    };
+    let mut primary = button(primary_content)
+        .padding(if compact { [13.0, 22.0] } else { [12.0, 22.0] })
+        .style(primary_button(accent))
+        .on_press(Message::Solve);
+    if compact {
+        primary = primary.width(Length::Fill);
+    }
 
-    let header = dir_row(
+    let clear_button = button(tight_ui_bold(
         lang,
-        vec![dot(accent, 8.0), fill(label(lang, label_text).color(FAINT))],
-    )
-    .spacing(8)
-    .align_y(Alignment::Center);
+        i18n::pick_str(lang, "پاک کردن", "Clear"),
+        13.0,
+        DIM,
+    ))
+    .padding(if compact { [11.0, 16.0] } else { [12.0, 18.0] })
+    .style(ghost_button)
+    .on_press(Message::Clear);
+
+    let controls: Element<'_, Message> = if compact {
+        column![
+            primary,
+            dir_row(
+                lang,
+                vec![
+                    clear_button.into(),
+                    Space::new(Length::Fill, Length::Shrink).into(),
+                    fill(lang, ui(lang, rtl_marked(lang, hint)).size(11).color(FAINT)),
+                ],
+            )
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8)
+        .width(Length::Fill)
+        .into()
+    } else {
+        dir_row(
+            lang,
+            vec![
+                primary.into(),
+                clear_button.into(),
+                Space::new(Length::Fill, Length::Shrink).into(),
+                fill(lang, ui(lang, rtl_marked(lang, hint)).size(11).color(FAINT)),
+            ],
+        )
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+    };
 
     container(
-        column![header, editor, quick_insert, controls]
-            .spacing(12)
+        column![header, editor_row, keys_area, controls]
+            .spacing(if compact { 12 } else { 14 })
             .width(Length::Fill),
     )
-    .padding(18)
+    .padding(if compact { 14 } else { 20 })
     .width(Length::Fill)
     .style(input_card_box)
     .into()
 }
 
-pub(super) fn examples_block(app: &CalculatorApp) -> Element<'_, Message> {
+/// Touch keypad for phones: digits, operators and the most common algebra
+/// tokens, so an equation can be typed without the system keyboard.
+fn keypad<'a>(lang: Lang, mode: Mode, accent: Color) -> Element<'a, Message> {
+    const BACKSPACE: &str = "\u{0}";
+    const ROWS: [[(&str, &str); 5]; 5] = [
+        [
+            ("7", "7"),
+            ("8", "8"),
+            ("9", "9"),
+            ("\u{00f7}", "/"),
+            ("\u{232b}", BACKSPACE),
+        ],
+        [
+            ("4", "4"),
+            ("5", "5"),
+            ("6", "6"),
+            ("\u{00d7}", "*"),
+            ("(", "("),
+        ],
+        [
+            ("1", "1"),
+            ("2", "2"),
+            ("3", "3"),
+            ("\u{2212}", "-"),
+            (")", ")"),
+        ],
+        [
+            ("0", "0"),
+            (".", "."),
+            ("+", "+"),
+            ("=", "="),
+            ("\u{221a}", "sqrt("),
+        ],
+        [
+            ("x", "x"),
+            ("y", "y"),
+            ("x\u{00b2}", "^2"),
+            ("x\u{00b3}", "^3"),
+            ("^", "^"),
+        ],
+    ];
+
+    let mut grid = column![].spacing(6).width(Length::Fill);
+    for row in ROWS {
+        let mut keys: Vec<Element<'a, Message>> = Vec::with_capacity(5);
+        for (display, token) in row {
+            let label = container(tight_math(display, 15.5, TEXT))
+                .width(Length::Fill)
+                .center_x(Length::Fill);
+            let mut key = button(label)
+                .padding([10, 4])
+                .width(Length::Fill)
+                .style(key_button(accent));
+            key = if token == BACKSPACE {
+                key.on_press(Message::Backspace)
+            } else {
+                key.on_press(Message::Insert(token))
+            };
+            keys.push(key.into());
+        }
+        grid = grid.push(Row::with_children(keys).spacing(6).width(Length::Fill));
+    }
+
+    if mode == Mode::Inverse {
+        let label = container(tight_math("f(x) =", 15.5, TEXT))
+            .width(Length::Fill)
+            .center_x(Length::Fill);
+        grid = grid.push(
+            button(label)
+                .padding([10, 4])
+                .width(Length::Fill)
+                .style(key_button(accent))
+                .on_press(Message::Insert("f(x) = ")),
+        );
+    }
+
+    container(
+        column![
+            dir_row(
+                lang,
+                vec![tight_ui_bold(
+                    lang,
+                    i18n::pick_str(lang, "صفحه‌کلید", "KEYPAD"),
+                    10.0,
+                    FAINT,
+                )],
+            ),
+            grid,
+        ]
+        .spacing(7)
+        .width(Length::Fill),
+    )
+    .padding([10, 8])
+    .width(Length::Fill)
+    .style(tray_box)
+    .into()
+}
+
+// ---------------------------------------------------------------- examples ---
+
+pub(super) fn examples_block(app: &CalculatorApp, compact: bool) -> Element<'_, Message> {
     let lang = app.lang;
+    let accent = app.mode.accent();
     let rows: &[&[&'static str]] = match app.mode {
         Mode::Solve => &[
             &[
@@ -367,49 +899,82 @@ pub(super) fn examples_block(app: &CalculatorApp) -> Element<'_, Message> {
         ],
     };
 
-    let label_text = i18n::pick_str(lang, "نمونه‌ها", "EXAMPLES");
-    let family = if lang.is_rtl() {
-        "Vazirmatn"
-    } else {
-        "JetBrains Mono"
-    };
-    // Following rows are indented by the label width so the chips line up.
-    let indent = crate::metrics::width(label_text, 11.0, family) + 12.0;
+    let heading = section_header(
+        lang,
+        FAINT,
+        i18n::pick_str(lang, "نمونه‌ها", "EXAMPLES"),
+        vec![fill(lang,
+            ui(
+                lang,
+                rtl_marked(lang, i18n::pick_str(
+                    lang,
+                    "یکی را بزن تا فوری امتحانش کنی",
+                    "tap one to try it right away",
+                )),
+            )
+            .size(11)
+            .color(FAINT),
+        )],
+    );
 
-    let mut rows_column = column![].spacing(6).width(Length::Fill);
-    for (index, row) in rows.iter().enumerate() {
-        let mut items: Vec<Element<'_, Message>> = Vec::new();
-        if index == 0 {
-            items.push(tight_ui(lang, label_text, 11.0, FAINT));
-        } else {
-            items.push(Space::new(Length::Fixed(indent), Length::Shrink).into());
+    let mut rows_column = column![].spacing(if compact { 6 } else { 7 }).width(Length::Fill);
+    if compact {
+        // One full-width chip per row keeps long equations readable and gives
+        // every example a comfortable touch target.
+        for row in rows {
+            for example in *row {
+                let label = fill_math(
+                    lang,
+                    math(mathfmt::pretty(example))
+                        .size(13.0)
+                        .color(mix(TEXT, DIM, 0.25)),
+                );
+                rows_column = rows_column.push(
+                    button(label)
+                        .padding([10, 12])
+                        .width(Length::Fill)
+                        .style(key_button(accent))
+                        .on_press(Message::LoadExample(example)),
+                );
+            }
         }
-        items.extend(example_chips(row));
-        rows_column = rows_column.push(chip_row(lang, items).spacing(6));
+    } else {
+        for row in rows {
+            let chips: Vec<Element<'_, Message>> = row
+                .iter()
+                .map(|example| {
+                    button(tight_math(&mathfmt::pretty(example), 12.5, mix(TEXT, DIM, 0.4)))
+                        .padding([6, 11])
+                        .style(key_button(accent))
+                        .on_press(Message::LoadExample(example))
+                        .into()
+                })
+                .collect();
+            rows_column = rows_column.push(chip_row(lang, chips).spacing(6));
+        }
     }
-    rows_column.into()
+
+    let tray = container(rows_column)
+        .padding(if compact { [10, 8] } else { [11, 12] })
+        .width(Length::Fill)
+        .style(tray_box);
+
+    column![heading, tray].spacing(8).width(Length::Fill).into()
 }
 
-fn example_chips<'a>(examples: &[&'static str]) -> Vec<Element<'a, Message>> {
-    examples
-        .iter()
-        .map(|example| {
-            button(tight_math(&mathfmt::pretty(example), 12.5, DIM))
-                .padding([5, 10])
-                .style(chip_button)
-                .on_press(Message::LoadExample(example))
-                .into()
-        })
-        .collect()
-}
+// ------------------------------------------------------------- answer card ---
 
 pub(super) fn render_response<'a>(
-    lang: Lang,
-    mode: Mode,
+    app: &'a CalculatorApp,
     response: &'a SolveResponse,
     show_steps: bool,
     plot: Option<&'a Plot>,
+    compact: bool,
 ) -> Element<'a, Message> {
+    let lang = app.lang;
+    let mode = app.mode;
+    let accent = mode.accent();
+
     let input_label = match mode {
         Mode::Solve => i18n::pick_str(lang, "معادله", "EQUATION"),
         Mode::Inverse => i18n::pick_str(lang, "تابع", "FUNCTION"),
@@ -420,48 +985,45 @@ pub(super) fn render_response<'a>(
     };
 
     let mut panel = column![
-        dir_row(
+        section_header(
             lang,
+            FAINT,
+            input_label,
             vec![
-                dot(mode.accent(), 8.0),
-                fill(label(lang, input_label).color(FAINT)),
+                Space::new(Length::Fill, Length::Shrink).into(),
                 status_chip(lang, response),
             ],
-        )
-        .spacing(8)
-        .align_y(Alignment::Center),
-        fill(
-            math(mathfmt::pretty(&response.input))
-                .size(26)
-                .line_height(1.25)
-                .color(TEXT)
         ),
+        fill_math(lang,
+            math(mathfmt::pretty(&response.input))
+                .size(18)
+                .line_height(1.35)
+                .color(DIM)
+        ),
+        divider(),
     ]
-    .spacing(10)
+    .spacing(9)
     .width(Length::Fill);
 
-    panel = panel.push(divider());
-
-    let badge: Element<'a, Message> = if mode == Mode::Inverse && response.status == Status::Solved
-    {
-        pill(lang, &response.headline, ANSWER, ANSWER_DEEP)
-    } else if !response.category.is_empty() {
-        tight_ui(lang, &response.category, 11.0, FAINT)
-    } else {
-        Space::new(Length::Shrink, Length::Shrink).into()
-    };
-
-    panel = panel.push(
-        dir_row(
+    let mut answer_header: Vec<Element<'a, Message>> = vec![
+        dot(ANSWER, 6.0),
+        tight_ui_bold(lang, answer_label, 10.5, ANSWER),
+    ];
+    if mode == Mode::Inverse && response.status == Status::Solved {
+        answer_header.push(pill(
             lang,
-            vec![
-                dot(ANSWER, 8.0),
-                fill(label(lang, answer_label).color(FAINT)),
-                badge,
-            ],
-        )
-        .spacing(8)
-        .align_y(Alignment::Center),
+            &response.headline,
+            ANSWER,
+            ANSWER_DEEP,
+            ANSWER_BORDER,
+        ));
+    } else if !response.category.is_empty() {
+        answer_header.push(tag(lang, &response.category, FAINT, TRAY, BORDER_SOFT));
+    }
+    panel = panel.push(
+        dir_row(lang, answer_header)
+            .spacing(8)
+            .align_y(Alignment::Center),
     );
 
     let assignments: Vec<&Assignment> = response
@@ -471,14 +1033,14 @@ pub(super) fn render_response<'a>(
         .collect();
 
     if assignments.is_empty() {
-        panel = panel.push(fill(
-            prose(lang, response.headline.as_str())
+        panel = panel.push(fill(lang,
+            prose(lang, rtl_marked(lang, response.headline.as_str()))
                 .size(24)
                 .color(if response.ok { TEXT } else { AMBER }),
         ));
     } else {
         for assignment in assignments {
-            panel = panel.push(answer_row(lang, assignment));
+            panel = panel.push(answer_row(app, assignment, compact));
         }
     }
 
@@ -490,7 +1052,7 @@ pub(super) fn render_response<'a>(
             && let Some(parts) = split_inverse_message(message)
         {
             if let Some(note) = parts.note {
-                panel = panel.push(fill(prose(lang, note).size(13.5).color(DIM)));
+                panel = panel.push(fill(lang, prose(lang, rtl_marked(lang, note)).size(13).color(DIM)));
             }
             let mut tiles: Vec<Element<'a, Message>> = Vec::new();
             if let Some(domain) = parts.domain {
@@ -504,45 +1066,76 @@ pub(super) fn render_response<'a>(
                 tiles.push(stat_tile(lang, i18n::pick_str(lang, "برد", "RANGE"), range));
             }
             if !tiles.is_empty() {
-                panel = panel.push(dir_row(lang, tiles).spacing(10));
+                let tiled: Element<'a, Message> = if compact {
+                    Column::with_children(tiles)
+                        .spacing(10)
+                        .width(Length::Fill)
+                        .into()
+                } else {
+                    dir_row(lang, tiles).spacing(10).into()
+                };
+                panel = panel.push(tiled);
             }
             message_shown = true;
         }
         if !message_shown {
-            panel = panel.push(fill(prose(lang, message.as_str()).size(14).color(DIM)));
+            panel = panel.push(fill(lang, prose(lang, rtl_marked(lang, message.as_str())).size(13).color(DIM)));
         }
     }
 
     if let Some(hint) = &response.hint {
-        panel = panel.push(fill(prose(lang, hint.as_str()).size(13).color(FAINT)));
-    }
-    for warning in &response.warnings {
         panel = panel.push(
             dir_row(
                 lang,
                 vec![
-                    fill(prose(lang, warning.as_str()).size(13).color(AMBER)),
-                    tight_ui(lang, "!", 12.0, AMBER),
+                    dot(ACCENT, 5.0),
+                    fill(lang, prose(lang, rtl_marked(lang, hint.as_str())).size(12.5).color(FAINT)),
                 ],
             )
             .spacing(8)
             .align_y(Alignment::Center),
         );
     }
+    for warning in &response.warnings {
+        panel = panel.push(
+            container(
+                dir_row(
+                    lang,
+                    vec![
+                        container(tight_math("!", 11.0, AMBER))
+                            .padding([1, 5])
+                            .style(notice_box(AMBER, AMBER_DEEP))
+                            .into(),
+                        fill(lang, prose(lang, rtl_marked(lang, warning.as_str())).size(12.5).color(AMBER)),
+                    ],
+                )
+                .spacing(9)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(notice_box(AMBER, AMBER_DEEP)),
+        );
+    }
 
-    let card = container(panel.spacing(9))
-        .padding(22)
+    let card = container(panel.spacing(10))
+        .padding(if compact { 16 } else { 22 })
         .width(Length::Fill)
-        .style(answer_box(mode.accent_border()));
+        .style(answer_box(mode.accent_border(), accent));
 
-    let mut stack = column![card].spacing(18).width(Length::Fill);
+    let mut stack = column![card].spacing(if compact { 14 } else { 18 }).width(Length::Fill);
     if show_steps && (!response.steps.is_empty() || plot.is_some()) {
-        stack = stack.push(steps_panel(lang, mode, response, plot));
+        stack = stack.push(steps_panel(lang, mode, response, plot, compact));
     }
     stack.into()
 }
 
-fn answer_row<'a>(lang: Lang, assignment: &'a Assignment) -> Element<'a, Message> {
+fn answer_row<'a>(
+    app: &CalculatorApp,
+    assignment: &'a Assignment,
+    compact: bool,
+) -> Element<'a, Message> {
+    let lang = app.lang;
     let value = mathfmt::pretty(&assignment.plain);
     let display = if assignment.variable.is_empty() {
         value
@@ -550,12 +1143,45 @@ fn answer_row<'a>(lang: Lang, assignment: &'a Assignment) -> Element<'a, Message
         format!("{} = {}", mathfmt::pretty(&assignment.variable), value)
     };
 
+    let mut tags: Vec<Element<'a, Message>> = Vec::new();
+    if let Some(multiplicity) = assignment.multiplicity {
+        tags.push(tag(
+            lang,
+            &i18n::pick(
+                lang,
+                format!("تکرار {multiplicity} بار"),
+                format!("multiplicity {multiplicity}"),
+            ),
+            FAINT,
+            TRAY,
+            BORDER_SOFT,
+        ));
+    }
+    if assignment.approximate {
+        tags.push(tag(
+            lang,
+            i18n::pick_str(lang, "مقدار تقریبی", "approximate"),
+            AMBER,
+            AMBER_DEEP,
+            AMBER_BORDER,
+        ));
+    }
+    if assignment.complex {
+        tags.push(tag(
+            lang,
+            i18n::pick_str(lang, "ریشهٔ مختلط", "complex root"),
+            FAINT,
+            TRAY,
+            BORDER_SOFT,
+        ));
+    }
+
     let mut details = column![].spacing(6).width(Length::Fill);
     if !assignment.approx.is_empty() {
-        details = details.push(fill(
+        details = details.push(fill(lang,
             ui(
                 lang,
-                format!(
+                rtl_marked(lang, format!(
                     "\u{2248} {}",
                     assignment
                         .approx
@@ -563,69 +1189,60 @@ fn answer_row<'a>(lang: Lang, assignment: &'a Assignment) -> Element<'a, Message
                         .map(|approx| mathfmt::pretty(approx))
                         .collect::<Vec<_>>()
                         .join(",  ")
-                ),
+                )),
             )
-            .size(14)
+            .size(13.5)
             .color(DIM),
         ));
     }
-    if let Some(multiplicity) = assignment.multiplicity {
-        details = details.push(fill(
-            ui(
-                lang,
-                i18n::pick(
-                    lang,
-                    format!("تکرار {multiplicity} بار"),
-                    format!("multiplicity {multiplicity}"),
-                ),
-            )
-            .size(12)
-            .color(FAINT),
-        ));
-    }
-    if assignment.approximate {
-        details = details.push(fill(
-            ui(lang, i18n::pick_str(lang, "مقدار تقریبی", "approximate"))
-                .size(12)
-                .color(AMBER),
-        ));
-    }
-    if assignment.complex {
-        details = details.push(fill(
-            ui(lang, i18n::pick_str(lang, "ریشهٔ مختلط", "complex root"))
-                .size(12)
-                .color(FAINT),
-        ));
+    if !tags.is_empty() {
+        details = details.push(chip_row(lang, tags).spacing(6));
     }
 
     let block = column![
-        fill(
+        fill_math(lang,
             math(display.clone())
-                .size(33)
+                .size(if compact { 27 } else { 32 })
                 .line_height(1.2)
                 .color(ANSWER)
         ),
         details,
     ]
-    .spacing(2)
+    .spacing(4)
     .width(Length::Fill);
+
+    let copied = app.copied.as_deref() == Some(display.as_str());
+    let copy_label = if copied {
+        i18n::pick_str(lang, "کپی شد", "copied")
+    } else {
+        i18n::pick_str(lang, "کپی", "copy")
+    };
+    let copy_content: Element<'a, Message> = if copied {
+        compact_row(
+            lang,
+            vec![
+                tight_math("\u{2713}", 11.0, ANSWER),
+                tight_ui_bold(lang, copy_label, 11.0, ANSWER),
+            ],
+        )
+        .spacing(5)
+        .into()
+    } else {
+        tight_ui(lang, copy_label, 11.0, FAINT)
+    };
 
     dir_row(
         lang,
         vec![
             block.into(),
-            button(tight_ui(
-                lang,
-                i18n::pick_str(lang, "کپی", "copy"),
-                11.0,
-                FAINT,
-            ))
-            .padding([5, 10])
-            .style(ghost_button)
-            .on_press(Message::Copy(display))
-            .into(),
+            button(copy_content)
+                .padding(if compact { [9.0, 13.0] } else { [6.0, 11.0] })
+                .style(ghost_button)
+                .on_press(Message::Copy(display))
+                .into(),
         ],
     )
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
@@ -686,15 +1303,22 @@ fn split_inverse_message(message: &str) -> Option<InverseMessageParts> {
 fn stat_tile<'a>(lang: Lang, title: &'static str, value: String) -> Element<'a, Message> {
     container(
         column![
-            fill(label(lang, title).color(FAINT)),
-            fill(
-                math(mathfmt::pretty(&value))
-                    .size(17)
-                    .line_height(1.25)
+            dir_row(
+                lang,
+                vec![
+                    dot(ANSWER, 5.0),
+                    tight_ui_bold(lang, title, 10.0, FAINT),
+                ],
+            )
+            .spacing(6),
+            fill_math(lang,
+            math(mathfmt::pretty(&value))
+                    .size(16)
+                    .line_height(1.3)
                     .color(TEXT)
             ),
         ]
-        .spacing(4)
+        .spacing(5)
         .width(Length::Fill),
     )
     .padding([10, 12])
@@ -708,31 +1332,31 @@ fn steps_panel<'a>(
     mode: Mode,
     response: &'a SolveResponse,
     plot: Option<&'a Plot>,
+    compact: bool,
 ) -> Element<'a, Message> {
-    let mut list = column![
-        dir_row(
-            lang,
-            vec![
-                dot(ACCENT, 8.0),
-                fill(
-                    label(lang, i18n::pick_str(lang, "مرحله‌های حل", "SOLUTION STEPS")).color(FAINT)
-                ),
-            ],
-        )
-        .spacing(8)
-        .align_y(Alignment::Center)
-    ]
+    let accent = mode.accent();
+    let count = response.steps.len();
+    let mut trailing: Vec<Element<'a, Message>> = Vec::new();
+    if count > 0 {
+        trailing.push(count_badge(lang, &count.to_string()));
+    }
+    let mut list = column![section_header(
+        lang,
+        accent,
+        i18n::pick_str(lang, "مرحله‌های حل", "SOLUTION STEPS"),
+        trailing,
+    )]
     .spacing(10)
     .width(Length::Fill);
 
     if let Some(plot) = plot {
-        list = list.push(plot_panel(lang, plot));
+        list = list.push(plot_panel(lang, plot, compact));
     }
 
     for (index, step) in response.steps.iter().enumerate() {
-        let mut entry = column![fill(
-            prose(lang, mathfmt::pretty(&step.title))
-                .size(12.5)
+        let mut entry = column![fill(lang,
+            prose(lang, rtl_marked(lang, mathfmt::pretty(&step.title)))
+                .size(13.5)
                 .color(TEXT)
         )]
         .spacing(3)
@@ -741,30 +1365,31 @@ fn steps_panel<'a>(
         if let Some(detail) = &step.detail
             && !detail.trim().is_empty()
         {
-            entry = entry.push(fill(
-                prose(lang, mathfmt::pretty(detail))
-                    .size(13)
-                    .line_height(1.35)
+            entry = entry.push(fill(lang,
+            prose(lang, rtl_marked(lang, mathfmt::pretty(detail)))
+                    .size(12.5)
+                    .line_height(1.45)
                     .color(DIM),
             ));
         }
 
-        let badge = container(tight_ui(
-            lang,
-            &format!("{}", index + 1),
-            10.0,
-            mode.accent(),
-        ))
-        .padding([2, 6])
-        .style(move |theme| step_badge(mode)(theme));
+        let badge = container(tight_ui_bold(lang, &(index + 1).to_string(), 11.0, accent))
+            .padding([4, 8])
+            .style(step_badge(mode));
+
+        // Wrap the text column in a filling container so the row reserves
+        // space for the number badge before laying out the text.
+        let entry: Element<'a, Message> = container(entry)
+            .width(Length::Fill)
+            .into();
 
         list = list.push(
             container(
-                dir_row(lang, vec![badge.into(), entry.into()])
+                dir_row(lang, vec![badge.into(), entry])
                     .spacing(10)
                     .align_y(Alignment::Start),
             )
-            .padding([8, 10])
+            .padding(if compact { [10, 10] } else { [10, 12] })
             .width(Length::Fill)
             .style(step_box),
         );
@@ -776,30 +1401,43 @@ fn steps_panel<'a>(
 // --------------------------------------------------------------- statuses ---
 
 fn status_chip<'a>(lang: Lang, response: &SolveResponse) -> Element<'a, Message> {
-    let (label_text, color, background) = match response.status {
+    let (label_text, color, background, border) = match response.status {
         Status::Solved => {
             if response.approximate {
                 (
                     i18n::pick_str(lang, "تقریبی", "approximate"),
                     AMBER,
                     AMBER_DEEP,
+                    AMBER_BORDER,
                 )
             } else {
-                (i18n::pick_str(lang, "حل شد", "solved"), ANSWER, ANSWER_DEEP)
+                (
+                    i18n::pick_str(lang, "حل شد", "solved"),
+                    ANSWER,
+                    ANSWER_DEEP,
+                    ANSWER_BORDER,
+                )
             }
         }
         Status::NoSolution | Status::Infinite => (
             i18n::pick_str(lang, "بدون جواب", "no solution"),
             AMBER,
             AMBER_DEEP,
+            AMBER_BORDER,
         ),
         Status::Unsupported => (
             i18n::pick_str(lang, "پشتیبانی نمی‌شود", "unsupported"),
             AMBER,
             AMBER_DEEP,
+            AMBER_BORDER,
         ),
-        Status::Error => (i18n::pick_str(lang, "خطا", "error"), AMBER, AMBER_DEEP),
+        Status::Error => (
+            i18n::pick_str(lang, "خطا", "error"),
+            AMBER,
+            AMBER_DEEP,
+            AMBER_BORDER,
+        ),
     };
 
-    pill(lang, label_text, color, background)
+    pill(lang, label_text, color, background, border)
 }

@@ -4,11 +4,23 @@
 //! binary only parses the command-line flags (language selection, version and
 //! help) and hands control to the Iced interface in [`jabr::gui`].
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::ExitCode;
 
 use jabr::gui;
 use jabr::i18n::Lang;
 
+/// Web / Android build: there is no command line, so start straight in the
+/// Persian-first interface.  The language can still be switched in the app.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    // Surface Rust panics in the browser / WebView console instead of an
+    // opaque `unreachable` trap.
+    console_error_panic_hook::set_once();
+    let _ = gui::run(Lang::Fa);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
@@ -55,9 +67,10 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn print_help() {
     println!(
-        "Jabr \u{2014} equation & inverse-function solver for Windows, macOS and Linux
+        "Jabr \u{2014} equation & inverse-function solver for Windows, macOS, Linux and Android
 
 Usage:
   jabr                   launch the app in Persian (default)

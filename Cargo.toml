@@ -1,15 +1,28 @@
 [package]
 name = "jabr"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 
 [dependencies]
-iced = { version = "0.13", features = ["advanced", "canvas"] }
 cosmic-text = "0.12"
 num-bigint = "0.4"
 num-integer = "0.1.47"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
+
+# Desktop builds keep Iced's default renderers (wgpu with a tiny-skia
+# fallback) and system theme detection.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+iced = { version = "0.13", features = ["advanced", "canvas", "lazy"] }
+
+# The web build (used by the Android WebView wrapper) renders through WebGL
+# and talks to a tiny JavaScript bridge in web/index.html for clipboard and
+# native helpers.  tiny-skia is left out on purpose: its softbuffer surface
+# does not exist on wasm, so only the WebGL (wgpu) compositor is compiled.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+iced = { version = "0.13", default-features = false, features = ["wgpu", "webgl", "advanced", "canvas", "lazy"] }
+wasm-bindgen = "0.2"
+console_error_panic_hook = "0.1"
 
 [profile.release]
 lto = "thin"

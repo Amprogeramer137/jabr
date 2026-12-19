@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#070a11" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>جبر — Jabr</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #070a11;
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+      }
+
+      canvas {
+        display: block;
+        outline: none;
+        touch-action: none;
+      }
+
+      /* The hidden IME input created by winit needs normal text behaviour so
+         the Android on-screen keyboard and Persian composition keep working. */
+      input,
+      textarea {
+        -webkit-user-select: text;
+        user-select: text;
+      }
+
+      #jabr-boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #75809a;
+        font: 500 16px "Vazirmatn", system-ui, sans-serif;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="jabr-boot">جبر…</div>
+    <script>
+      // Clipboard bridge.  The Android wrapper exposes
+      // window.AndroidClipboard.copy(text); in a plain browser we use the async
+      // Clipboard API and fall back to execCommand when the page is not a
+      // secure context (for example when opened from file://).
+      window.jabrCopy = function (text) {
+        try {
+          if (
+            window.AndroidClipboard &&
+            typeof window.AndroidClipboard.copy === "function"
+          ) {
+            window.AndroidClipboard.copy(String(text));
+            return;
+          }
+        } catch (error) {
+          /* fall through to the browser implementations */
+        }
+
+        var fallback = function () {
+          try {
+            var area = document.createElement("textarea");
+            area.value = String(text);
+            area.setAttribute("readonly", "");
+            area.style.position = "fixed";
+            area.style.top = "0";
+            area.style.left = "0";
+            area.style.opacity = "0";
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand("copy");
+            document.body.removeChild(area);
+          } catch (error) {
+            /* nothing else we can do */
+          }
+        };
+
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(String(text)).catch(fallback);
+        } else {
+          fallback();
+        }
+      };
+    </script>
+    <script>
+      // Jabr's renderer targets WebGL 2.  Hiding WebGPU from wgpu 0.19 makes
+      // it use the WebGL backend everywhere; newer browsers reject the
+      // outdated WebGPU device limits wgpu 0.19 asks for, and older Android
+      // WebViews have no WebGPU at all.  WebGL 2 is available on every
+      // supported browser and WebView.
+      try {
+        Object.defineProperty(navigator, "gpu", {
+          value: undefined,
+          configurable: true,
+        });
+      } catch (error) {
+        /* if the property cannot be shadowed the WebGL fallback still exists */
+      }
+      try {
+        delete Navigator.prototype.gpu;
+      } catch (error) {
+        /* ignore */
+      }
+    </script>
+    <script type="module">
+      import init from "./jabr.js";
+
+      init()
+        .then(() => {
+          var boot = document.getElementById("jabr-boot");
+          if (boot) boot.remove();
+        })
+        .catch((error) => {
+          console.error(error);
+          var boot = document.getElementById("jabr-boot");
+          if (boot) boot.textContent = "Jabr failed to start";
+        });
+    </script>
+  </body>
+</html>

@@ -13,8 +13,12 @@ use iced::{Alignment, Element, Length, Point, Rectangle, Theme, mouse};
 
 // ------------------------------------------------------------------- plot ---
 
-pub(super) fn plot_panel<'a>(lang: Lang, plot: &'a Plot) -> Element<'a, Message> {
-    let caption = fill(label(lang, plot.caption.as_str()).size(10).color(FAINT));
+pub(super) fn plot_panel<'a>(
+    lang: Lang,
+    plot: &'a Plot,
+    compact: bool,
+) -> Element<'a, Message> {
+    let caption = fill(lang, prose(lang, rtl_marked(lang, plot.caption.as_str())).size(10).color(FAINT));
 
     // Inverse plots get a legend: function, inverse branch(es) and y = x.
     let legend: Option<Row<'a, Message>> = if plot.identity {
@@ -49,13 +53,13 @@ pub(super) fn plot_panel<'a>(lang: Lang, plot: &'a Plot) -> Element<'a, Message>
         column![
             Canvas::new(PlotCanvas { plot })
                 .width(Length::Fill)
-                .height(Length::Fixed(232.0)),
+                .height(Length::Fixed(if compact { 196.0 } else { 232.0 })),
             dir_row(lang, footer).spacing(10).align_y(Alignment::Center),
         ]
         .spacing(8)
         .width(Length::Fill),
     )
-    .padding(10)
+    .padding(if compact { 8 } else { 10 })
     .width(Length::Fill)
     .style(plot_box)
     .into()

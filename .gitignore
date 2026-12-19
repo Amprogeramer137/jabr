@@ -5,3 +5,6 @@
 **/.DS_Store
 *.ppm
 *.log
+# Web / Android build outputs and downloaded helper tools
+/dist/
+/.tools/

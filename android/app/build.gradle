@@ -1,0 +1,92 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The app version follows Cargo.toml so the desktop and Android artifacts
+// of one release always carry the same number.
+def cargoToml = rootProject.file("../Cargo.toml")
+def appVersion = "0.4.0"
+def versionPattern = java.util.regex.Pattern.compile('(?m)^version\\s*=\\s*"([^"]+)"')
+if (cargoToml.exists()) {
+    def matcher = versionPattern.matcher(cargoToml.text)
+    if (matcher.find()) {
+        appVersion = matcher.group(1)
+    }
+}
+def versionParts = appVersion.split("\\.")
+def appVersionCode = 0
+if (versionParts.length >= 3) {
+    appVersionCode = (versionParts[0] as int) * 10000 + (versionParts[1] as int) * 100 + (versionParts[2] as int)
+}
+
+// Release signing.  keystore.properties and the keystore live next to this
+// project and are checked in on purpose so every published APK is signed with
+// the same key and existing installs can upgrade in place.
+def keystoreDir = rootProject.file("keystore")
+def keystoreFile = new File(keystoreDir, "jabr-release.keystore")
+def keystoreProps = new Properties()
+def keystorePropsFile = new File(keystoreDir, "keystore.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+android {
+    namespace 'ir.jabr.app'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId "ir.jabr.app"
+        minSdk 26
+        targetSdk 35
+        versionCode appVersionCode
+        versionName appVersion
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile keystoreFile
+                storePassword keystoreProps['storePassword'] ?: 'jabr-release'
+                keyAlias keystoreProps['keyAlias'] ?: 'jabr'
+                keyPassword keystoreProps['keyPassword'] ?: 'jabr-release'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Release builds are assembled directly on CI and locally; skip the
+        // heavyweight lint-vital task so the APK build stays self-contained.
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+// Fail with a clear message when the web bundle has not been staged yet.
+tasks.register("checkWebAssets") {
+    doLast {
+        def assets = file("src/main/assets/web/index.html")
+        if (!assets.exists()) {
+            throw new GradleException("assets/web is missing. Run scripts/build-android.sh from the repository root first.")
+        }
+    }
+}
+tasks.named("preBuild") {
+    dependsOn("checkWebAssets")
+}
