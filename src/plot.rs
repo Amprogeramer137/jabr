@@ -351,7 +351,7 @@ fn single(left: &Expr, right: &Expr, hints: &[f64], lang: Lang) -> Option<Plot> 
     let roots = find_roots(&difference, hints);
     let (x_min, x_max) = choose_window(&roots);
 
-    let samples = 560usize;
+    let samples = 320usize;
     let xs: Vec<f64> = (0..=samples)
         .map(|index| x_min + (x_max - x_min) * index as f64 / samples as f64)
         .collect();
@@ -691,7 +691,7 @@ fn system(equations: &[(Expr, Expr)], lang: Lang) -> Option<Plot> {
 pub fn build_inverse(input: &str, has_inverse: bool, lang: Lang) -> Option<Plot> {
     let (variable, original) = inverse::function_for_plot(input)?;
 
-    let samples = 640usize;
+    let samples = 360usize;
     let half = 12.0_f64;
     let mut original_points = Vec::with_capacity(samples + 1);
     let mut original_breaks = Vec::new();

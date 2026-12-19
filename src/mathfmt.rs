@@ -11,11 +11,35 @@
 //! Everything produced here is plain Unicode, so it renders with the bundled
 //! STIX Two Math face and stays copy-pasteable.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// Formatting is requested for every visible equation, answer and step on
+/// every redraw, so repeated strings are cached.
+const CACHE_LIMIT: usize = 2048;
+static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
 /// Convert a plain math string into typographic math text.
 ///
 /// Words longer than one letter are left upright, so prose that sneaks into a
 /// math string (`x = 2 is a root`) is not mangled into italics.
 pub fn pretty(input: &str) -> String {
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let guard = cache.lock().unwrap();
+    if let Some(found) = guard.get(input) {
+        return found.clone();
+    }
+    drop(guard);
+    let rendered = format_pretty(input);
+    let mut guard = cache.lock().unwrap();
+    if guard.len() >= CACHE_LIMIT {
+        guard.clear();
+    }
+    guard.insert(input.to_owned(), rendered.clone());
+    rendered
+}
+
+fn format_pretty(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len() + 8);
     let mut i = 0;

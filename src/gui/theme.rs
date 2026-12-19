@@ -9,14 +9,16 @@ use crate::i18n::Lang;
 use std::borrow::Cow;
 use iced::advanced::text::Shaping;
 use iced::border::Radius;
+#[cfg(not(target_arch = "wasm32"))]
 use iced::gradient;
 use iced::widget::container::Style as BoxStyle;
 use iced::widget::text::IntoFragment;
 use iced::widget::{Row, Space, Text, button, container, scrollable, text, text_input};
 use iced::alignment::Horizontal;
+#[cfg(not(target_arch = "wasm32"))]
+use iced::{Gradient, Radians};
 use iced::{
-    font, Alignment, Background, Border, Color, Element, Font, Gradient, Length, Radians, Shadow,
-    Theme,
+    font, Alignment, Background, Border, Color, Element, Font, Length, Shadow, Theme,
 };
 
 // ---------------------------------------------------------------- palette ---
@@ -101,10 +103,6 @@ pub(super) const MONO_FONT: Font = Font::with_name("JetBrains Mono");
 /// Vazirmatn is a Persian/Latin face with a large, well hinted x-height.
 pub(super) const PERSIAN_FONT: Font = Font::with_name("Vazirmatn");
 
-const MONO_BOLD: Font = Font {
-    weight: font::Weight::Bold,
-    ..MONO_FONT
-};
 const PERSIAN_BOLD: Font = Font {
     weight: font::Weight::Bold,
     ..PERSIAN_FONT
@@ -114,14 +112,8 @@ pub(super) const MATH_FONT_DATA: &[u8] =
     include_bytes!("../../assets/fonts/STIXTwoMath-Regular.otf");
 pub(super) const MONO_FONT_DATA: &[u8] =
     include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
-pub(super) const MONO_MEDIUM_DATA: &[u8] =
-    include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf");
-pub(super) const MONO_BOLD_DATA: &[u8] =
-    include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf");
 pub(super) const PERSIAN_FONT_DATA: &[u8] =
     include_bytes!("../../assets/fonts/Vazirmatn-Regular.ttf");
-pub(super) const PERSIAN_MEDIUM_DATA: &[u8] =
-    include_bytes!("../../assets/fonts/Vazirmatn-Medium.ttf");
 pub(super) const PERSIAN_BOLD_DATA: &[u8] = include_bytes!("../../assets/fonts/Vazirmatn-Bold.ttf");
 
 // -------------------------------------------------------------- direction ---
@@ -214,30 +206,24 @@ pub(super) fn math<'a>(value: impl IntoFragment<'a>) -> Text<'a> {
 /// direction without changing the visible text.
 pub(super) fn rtl_marked<'a>(lang: Lang, value: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     let value = value.into();
-    let has_rtl = value.chars().any(|c| {
-        matches!(c as u32,
-            0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
-    });
 
-    if lang.is_rtl() && !has_rtl {
+    if lang.is_rtl() && !has_rtl(&value) {
         Cow::Owned(format!("\u{200F}{value}"))
     } else {
         value
     }
 }
 
-/// Section heading: bold chrome at a compact size.
-pub(super) fn heading<'a>(
-    lang: Lang,
-    value: impl IntoFragment<'a>,
-    size: f32,
-    color: Color,
-) -> Text<'a> {
-    ui_bold(lang, value).size(size).color(color)
-}
-
-pub(super) fn label<'a>(lang: Lang, value: impl IntoFragment<'a>) -> Text<'a> {
-    ui_bold(lang, value).size(10.5)
+/// Whether a string contains any right-to-left letter.
+///
+/// Punctuation such as the Persian comma (`،`) is ignored: a Latin formula
+/// like `a = 1، b = 2` still reads left-to-right around its numbers.
+pub(super) fn has_rtl(value: &str) -> bool {
+    value.chars().any(|c| {
+        c.is_alphabetic()
+            && matches!(c as u32,
+                0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+    })
 }
 
 fn family_name(_lang: Lang) -> &'static str {
@@ -377,31 +363,11 @@ pub(super) fn divider() -> Element<'static, Message> {
         .into()
 }
 
-/// A slim accent rule that welcomes the eye at the top of a card.
-pub(super) fn ribbon(color: Color) -> Element<'static, Message> {
-    container(Space::new(Length::Fixed(44.0), Length::Fixed(3.0)))
-        .style(move |_| BoxStyle {
-            background: Some(Background::Gradient(Gradient::Linear(
-                gradient::Linear::new(Radians::from(std::f32::consts::FRAC_PI_2))
-                    .add_stop(0.0, Color { a: 0.35, ..color })
-                    .add_stop(0.5, color)
-                    .add_stop(1.0, Color { a: 0.35, ..color }),
-            ))),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: Radius::from(2.0),
-            },
-            ..BoxStyle::default()
-        })
-        .into()
-}
-
 // ----------------------------------------------------------------- styles ---
 
 pub(super) fn root_box(_theme: &Theme) -> BoxStyle {
     BoxStyle {
-        background: Some(vertical(Color::from_rgb(0.039, 0.055, 0.090), BG)),
+        background: Some(vertical(BG_LOW, BG)),
         text_color: Some(TEXT),
         ..BoxStyle::default()
     }
@@ -461,7 +427,7 @@ pub(super) fn input_card_box(_theme: &Theme) -> BoxStyle {
             width: 1.0,
             radius: Radius::from(18.0),
         },
-        shadow: shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.28), 8.0, 24.0),
+        shadow: shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.24), 4.0, 12.0),
         ..BoxStyle::default()
     }
 }
@@ -489,7 +455,7 @@ pub(super) fn answer_box(border: Color, accent: Color) -> impl Fn(&Theme) -> Box
             width: 1.0,
             radius: Radius::from(20.0),
         },
-        shadow: shadow(mix(Color::from_rgba(0.0, 0.0, 0.0, 0.42), accent, 0.10), 12.0, 30.0),
+        shadow: shadow(mix(Color::from_rgba(0.0, 0.0, 0.0, 0.32), accent, 0.08), 6.0, 16.0),
         ..BoxStyle::default()
     }
 }
@@ -583,7 +549,7 @@ pub(super) fn primary_button(
                 width: 1.0,
                 radius: Radius::from(12.0),
             },
-            shadow: shadow(Color { a: 0.30, ..accent }, 6.0, 16.0),
+            shadow: shadow(Color { a: 0.24, ..accent }, 4.0, 10.0),
         }
     }
 }

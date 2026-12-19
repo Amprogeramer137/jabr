@@ -1,6 +1,6 @@
 [package]
 name = "jabr"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
@@ -10,10 +10,11 @@ num-integer = "0.1.47"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
 
-# Desktop builds keep Iced's default renderers (wgpu with a tiny-skia
-# fallback) and system theme detection.
+# Desktop builds only need Iced's wgpu renderer: the app uses its own bundled
+# fonts and an explicit dark theme, so the extra tiny-skia renderer, bundled
+# Fira Sans and system theme detection are left out to keep the binary small.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-iced = { version = "0.13", features = ["advanced", "canvas", "lazy"] }
+iced = { version = "0.13", default-features = false, features = ["wgpu", "advanced", "canvas", "lazy"] }
 
 # The web build (used by the Android WebView wrapper) renders through WebGL
 # and talks to a tiny JavaScript bridge in web/index.html for clipboard and

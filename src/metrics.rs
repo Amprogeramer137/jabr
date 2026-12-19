@@ -9,36 +9,42 @@
 //! Giving a text a definite `Length::Fixed` width makes both widths identical.
 //! The widths below are measured with the same shaper, the same font bytes and
 //! the same metrics iced uses, so they match iced's own measurement exactly.
+//!
+//! Only the bundled fonts actually used by measured labels are loaded here;
+//! scanning the operating system's fonts (which `FontSystem::new` does) would
+//! cost both startup time and memory on every platform.  Measurements are
+//! cached under a compact numeric key so repeated frames do not allocate or
+//! re-shape unchanged labels.
 
+use cosmic_text::fontdb::Database;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 const MATH_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/STIXTwoMath-Regular.otf");
-const MONO_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
-const MONO_BOLD_DATA: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf");
 const PERSIAN_FONT_DATA: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Regular.ttf");
 const PERSIAN_BOLD_DATA: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Bold.ttf");
 
-/// Cache key: the text, its size in hundredths of a pixel, the family and weight.
-type WidthKey = (String, u32, String, bool);
+/// Keep the cache bounded when a long session measures many distinct strings.
+const CACHE_LIMIT: usize = 4096;
 
-static FONTS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
-static CACHE: OnceLock<Mutex<HashMap<WidthKey, f32>>> = OnceLock::new();
+struct WidthCache {
+    system: FontSystem,
+    widths: HashMap<u64, f32>,
+}
 
-fn font_system() -> &'static Mutex<FontSystem> {
-    FONTS.get_or_init(|| {
-        let mut system = FontSystem::new();
-        for data in [
-            MATH_FONT_DATA,
-            MONO_FONT_DATA,
-            MONO_BOLD_DATA,
-            PERSIAN_FONT_DATA,
-            PERSIAN_BOLD_DATA,
-        ] {
-            system.db_mut().load_font_data(data.to_vec());
+static STATE: OnceLock<Mutex<WidthCache>> = OnceLock::new();
+
+fn state() -> &'static Mutex<WidthCache> {
+    STATE.get_or_init(|| {
+        let mut db = Database::new();
+        for data in [MATH_FONT_DATA, PERSIAN_FONT_DATA, PERSIAN_BOLD_DATA] {
+            db.load_font_data(data.to_vec());
         }
-        Mutex::new(system)
+        Mutex::new(WidthCache {
+            system: FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
+            widths: HashMap::with_capacity(128),
+        })
     })
 }
 
@@ -52,35 +58,52 @@ pub fn width_bold(value: &str, size: f32, family: &str) -> f32 {
     width_styled(value, size, family, true)
 }
 
-fn width_styled(value: &str, size: f32, family: &str, bold: bool) -> f32 {
-    let key = (
-        value.to_owned(),
-        (size * 100.0).round() as u32,
-        family.to_owned(),
-        bold,
-    );
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+/// FNV-1a over the measurement parameters; zero-allocation cache key.
+fn cache_key(value: &str, size: f32, family: &str, bold: bool) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut mix = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mix(family.as_bytes());
+    mix(&[0]);
+    mix(value.as_bytes());
+    mix(&[0]);
+    mix(&((size * 100.0).round() as u32).to_le_bytes());
+    mix(&[u8::from(bold)]);
+    hash
+}
 
-    if let Some(found) = cache.lock().unwrap().get(&key) {
+fn width_styled(value: &str, size: f32, family: &str, bold: bool) -> f32 {
+    let key = cache_key(value, size, family, bold);
+    let mut guard = state().lock().unwrap();
+
+    if let Some(found) = guard.widths.get(&key) {
         return *found;
     }
 
-    let mut system = font_system().lock().unwrap();
-    // iced's `LineHeight::Relative(1.3)`; only the line width is used here.
-    let mut buffer = Buffer::new(&mut system, Metrics::new(size, size * 1.3));
-    buffer.set_size(&mut system, Some(1_000_000.0), None);
-    let mut attrs = Attrs::new().family(Family::Name(family));
-    if bold {
-        attrs = attrs.weight(Weight::BOLD);
+    let measured = {
+        let system = &mut guard.system;
+        // iced's `LineHeight::Relative(1.3)`; only the line width is used here.
+        let mut buffer = Buffer::new(system, Metrics::new(size, size * 1.3));
+        buffer.set_size(system, Some(1_000_000.0), None);
+        let mut attrs = Attrs::new().family(Family::Name(family));
+        if bold {
+            attrs = attrs.weight(Weight::BOLD);
+        }
+        buffer.set_text(system, value, attrs, Shaping::Advanced);
+
+        buffer
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0_f32, f32::max)
+    };
+
+    if guard.widths.len() >= CACHE_LIMIT {
+        guard.widths.clear();
     }
-    buffer.set_text(&mut system, value, attrs, Shaping::Advanced);
-
-    let measured = buffer
-        .layout_runs()
-        .map(|run| run.line_w)
-        .fold(0.0_f32, f32::max);
-
-    drop(system);
-    cache.lock().unwrap().insert(key, measured);
+    guard.widths.insert(key, measured);
     measured
 }

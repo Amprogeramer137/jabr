@@ -10,6 +10,7 @@ use crate::plot::Plot;
 use crate::solver::{Assignment, SolveResponse, Status};
 use iced::alignment::Horizontal;
 use iced::border::Radius;
+use iced::widget::canvas::Cache;
 use iced::widget::container::Style as BoxStyle;
 use iced::widget::{Column, Row, Space, button, column, container, scrollable, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
@@ -715,7 +716,7 @@ pub(super) fn input_card(app: &CalculatorApp, compact: bool) -> Element<'_, Mess
         primary_row.into()
     };
     let mut primary = button(primary_content)
-        .padding(if compact { [13.0, 22.0] } else { [12.0, 22.0] })
+        .padding(if compact { [14.0, 22.0] } else { [12.0, 22.0] })
         .style(primary_button(accent))
         .on_press(Message::Solve);
     if compact {
@@ -817,7 +818,7 @@ fn keypad<'a>(lang: Lang, mode: Mode, accent: Color) -> Element<'a, Message> {
         ],
     ];
 
-    let mut grid = column![].spacing(6).width(Length::Fill);
+    let mut grid = column![].spacing(7).width(Length::Fill);
     for row in ROWS {
         let mut keys: Vec<Element<'a, Message>> = Vec::with_capacity(5);
         for (display, token) in row {
@@ -825,7 +826,7 @@ fn keypad<'a>(lang: Lang, mode: Mode, accent: Color) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .center_x(Length::Fill);
             let mut key = button(label)
-                .padding([10, 4])
+                .padding([12, 4])
                 .width(Length::Fill)
                 .style(key_button(accent));
             key = if token == BACKSPACE {
@@ -844,7 +845,7 @@ fn keypad<'a>(lang: Lang, mode: Mode, accent: Color) -> Element<'a, Message> {
             .center_x(Length::Fill);
         grid = grid.push(
             button(label)
-                .padding([10, 4])
+                .padding([12, 4])
                 .width(Length::Fill)
                 .style(key_button(accent))
                 .on_press(Message::Insert("f(x) = ")),
@@ -899,23 +900,60 @@ pub(super) fn examples_block(app: &CalculatorApp, compact: bool) -> Element<'_, 
         ],
     };
 
-    let heading = section_header(
-        lang,
-        FAINT,
-        i18n::pick_str(lang, "نمونه‌ها", "EXAMPLES"),
-        vec![fill(lang,
-            ui(
-                lang,
-                rtl_marked(lang, i18n::pick_str(
+    let heading = if compact {
+        let expanded = app.show_examples;
+        let toggle_label = if expanded {
+            i18n::pick_str(lang, "بستن", "Hide")
+        } else {
+            i18n::pick_str(lang, "نمایش", "Show")
+        };
+        let toggle = button(tight_ui_bold(
+            lang,
+            toggle_label,
+            11.0,
+            if expanded { TEXT } else { DIM },
+        ))
+        .padding([7, 11])
+        .style(move |theme, status| {
+            if expanded {
+                chip_active(accent)(theme, status)
+            } else {
+                chip_button(theme, status)
+            }
+        })
+        .on_press(Message::ToggleExamples);
+        section_header(
+            lang,
+            FAINT,
+            i18n::pick_str(lang, "نمونه‌ها", "EXAMPLES"),
+            vec![
+                Space::new(Length::Fill, Length::Shrink).into(),
+                toggle.into(),
+            ],
+        )
+    } else {
+        section_header(
+            lang,
+            FAINT,
+            i18n::pick_str(lang, "نمونه‌ها", "EXAMPLES"),
+            vec![fill(lang,
+                ui(
                     lang,
-                    "یکی را بزن تا فوری امتحانش کنی",
-                    "tap one to try it right away",
-                )),
-            )
-            .size(11)
-            .color(FAINT),
-        )],
-    );
+                    rtl_marked(lang, i18n::pick_str(
+                        lang,
+                        "یکی را بزن تا فوری امتحانش کنی",
+                        "tap one to try it right away",
+                    )),
+                )
+                .size(11)
+                .color(FAINT),
+            )],
+        )
+    };
+
+    if compact && !app.show_examples {
+        return heading.into();
+    }
 
     let mut rows_column = column![].spacing(if compact { 6 } else { 7 }).width(Length::Fill);
     if compact {
@@ -969,6 +1007,7 @@ pub(super) fn render_response<'a>(
     response: &'a SolveResponse,
     show_steps: bool,
     plot: Option<&'a Plot>,
+    plot_cache: &'a Cache,
     compact: bool,
 ) -> Element<'a, Message> {
     let lang = app.lang;
@@ -1125,7 +1164,7 @@ pub(super) fn render_response<'a>(
 
     let mut stack = column![card].spacing(if compact { 14 } else { 18 }).width(Length::Fill);
     if show_steps && (!response.steps.is_empty() || plot.is_some()) {
-        stack = stack.push(steps_panel(lang, mode, response, plot, compact));
+        stack = stack.push(steps_panel(lang, mode, response, plot, plot_cache, compact));
     }
     stack.into()
 }
@@ -1332,6 +1371,7 @@ fn steps_panel<'a>(
     mode: Mode,
     response: &'a SolveResponse,
     plot: Option<&'a Plot>,
+    plot_cache: &'a Cache,
     compact: bool,
 ) -> Element<'a, Message> {
     let accent = mode.accent();
@@ -1350,27 +1390,46 @@ fn steps_panel<'a>(
     .width(Length::Fill);
 
     if let Some(plot) = plot {
-        list = list.push(plot_panel(lang, plot, compact));
+        list = list.push(plot_panel(lang, plot, compact, plot_cache));
     }
 
     for (index, step) in response.steps.iter().enumerate() {
-        let mut entry = column![fill(lang,
-            prose(lang, rtl_marked(lang, mathfmt::pretty(&step.title)))
-                .size(13.5)
-                .color(TEXT)
-        )]
-        .spacing(3)
-        .width(Length::Fill);
+        let title = mathfmt::pretty(&step.title);
+        let title_el = if lang.is_rtl() && !has_rtl(&title) {
+            fill_math(
+                lang,
+                prose(lang, title).size(13.5).color(TEXT),
+            )
+        } else {
+            fill(
+                lang,
+                prose(lang, rtl_marked(lang, title)).size(13.5).color(TEXT),
+            )
+        };
+        let mut entry = column![title_el].spacing(3).width(Length::Fill);
 
         if let Some(detail) = &step.detail
             && !detail.trim().is_empty()
         {
-            entry = entry.push(fill(lang,
-            prose(lang, rtl_marked(lang, mathfmt::pretty(detail)))
-                    .size(12.5)
-                    .line_height(1.45)
-                    .color(DIM),
-            ));
+            let detail = mathfmt::pretty(detail);
+            let detail_el = if lang.is_rtl() && !has_rtl(&detail) {
+                fill_math(
+                    lang,
+                    prose(lang, detail)
+                        .size(12.5)
+                        .line_height(1.45)
+                        .color(DIM),
+                )
+            } else {
+                fill(
+                    lang,
+                    prose(lang, rtl_marked(lang, detail))
+                        .size(12.5)
+                        .line_height(1.45)
+                        .color(DIM),
+                )
+            };
+            entry = entry.push(detail_el);
         }
 
         let badge = container(tight_ui_bold(lang, &(index + 1).to_string(), 11.0, accent))

@@ -43,16 +43,39 @@
         position: fixed;
         inset: 0;
         display: flex;
+        flex-direction: column;
+        gap: 14px;
         align-items: center;
         justify-content: center;
-        color: #75809a;
-        font: 500 16px "Vazirmatn", system-ui, sans-serif;
+        background: radial-gradient(circle at 50% 35%, #111a2b 0%, #070a11 70%);
+        color: #a6b3ca;
+        font: 600 16px "Vazirmatn", system-ui, sans-serif;
         pointer-events: none;
+      }
+
+      #jabr-boot::after {
+        content: "";
+        width: 34px;
+        height: 3px;
+        border-radius: 3px;
+        background: linear-gradient(90deg, #7fb6ff, #6fe9c0);
+        animation: jabr-pulse 1.1s ease-in-out infinite alternate;
+      }
+
+      @keyframes jabr-pulse {
+        from {
+          opacity: 0.35;
+          transform: scaleX(0.55);
+        }
+        to {
+          opacity: 1;
+          transform: scaleX(1);
+        }
       }
     </style>
   </head>
   <body>
-    <div id="jabr-boot">جبر…</div>
+    <div id="jabr-boot"><span>جبر</span></div>
     <script>
       // Clipboard bridge.  The Android wrapper exposes
       // window.AndroidClipboard.copy(text); in a plain browser we use the async

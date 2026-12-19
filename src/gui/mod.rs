@@ -47,10 +47,12 @@ mod widgets;
 use crate::i18n::Lang;
 use crate::plot::{self, Plot};
 use crate::solver::{self, SolveResponse, Status};
+use iced::widget::canvas::Cache;
 use iced::widget::{column, container, responsive, scrollable};
 #[cfg(not(target_arch = "wasm32"))]
 use iced::clipboard;
 use iced::{Color, Element, Length, Padding, Task, Theme, application, font};
+use std::sync::Arc;
 use theme::*;
 use widgets::{
     compact_header, compact_history, compact_top_bar, examples_block, input_card, render_response,
@@ -116,6 +118,10 @@ struct HistoryItem {
     summary: String,
     mode: Mode,
     solved: bool,
+    lang: Lang,
+    /// Solved response and graph are kept so revisiting an entry is instant.
+    response: Arc<SolveResponse>,
+    plot: Option<Arc<Plot>>,
 }
 
 struct CalculatorApp {
@@ -125,10 +131,14 @@ struct CalculatorApp {
     /// Last input submitted in each mode, restored when switching back.
     solve_input: String,
     inverse_input: String,
-    response: Option<SolveResponse>,
-    plot: Option<Plot>,
+    response: Option<Arc<SolveResponse>>,
+    plot: Option<Arc<Plot>>,
+    /// Cached geometry of the graph; cleared whenever the plot changes.
+    plot_cache: Cache,
     history: Vec<HistoryItem>,
     show_steps: bool,
+    /// Compact layout only: examples start collapsed to keep the answer close.
+    show_examples: bool,
     lang: Lang,
     /// Display value of the last answer copied, so its button can confirm.
     copied: Option<String>,
@@ -145,6 +155,7 @@ enum Message {
     Clear,
     ClearHistory,
     ToggleSteps(bool),
+    ToggleExamples,
     ToggleLang,
     ToggleHistory,
     SetMode(Mode),
@@ -213,7 +224,9 @@ pub fn run(lang: Lang) -> iced::Result {
                 frames: 0,
                 response: None,
                 plot: None,
+                plot_cache: Cache::new(),
                 history: Vec::new(),
+                show_examples: false,
             };
             run_current(&mut app);
             (
@@ -221,10 +234,7 @@ pub fn run(lang: Lang) -> iced::Result {
                 Task::batch([
                     font::load(MATH_FONT_DATA).map(|_| Message::FontLoaded),
                     font::load(MONO_FONT_DATA).map(|_| Message::FontLoaded),
-                    font::load(MONO_MEDIUM_DATA).map(|_| Message::FontLoaded),
-                    font::load(MONO_BOLD_DATA).map(|_| Message::FontLoaded),
                     font::load(PERSIAN_FONT_DATA).map(|_| Message::FontLoaded),
-                    font::load(PERSIAN_MEDIUM_DATA).map(|_| Message::FontLoaded),
                     font::load(PERSIAN_BOLD_DATA).map(|_| Message::FontLoaded),
                     // Start ready to type, so the first keystroke lands in the editor.
                     iced::widget::text_input::focus(widgets::EDITOR_ID),
@@ -252,9 +262,28 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
             }
             app.response = None;
             app.plot = None;
+            app.plot_cache.clear();
         }
         Message::ClearHistory => app.history.clear(),
-        Message::ToggleSteps(value) => app.show_steps = value,
+        Message::ToggleSteps(value) => {
+            app.show_steps = value;
+            if value && app.plot.is_none() && app.response.is_some() {
+                let input = app.input.trim().to_owned();
+                if let Some(response) = app.response.clone() {
+                    let plot = build_plot(&input, app.mode, &response, app.lang).map(Arc::new);
+                    app.plot = plot.clone();
+                    if let Some(item) = app
+                        .history
+                        .iter_mut()
+                        .find(|item| item.input == input && item.mode == app.mode)
+                    {
+                        item.plot = plot;
+                    }
+                    app.plot_cache.clear();
+                }
+            }
+        }
+        Message::ToggleExamples => app.show_examples = !app.show_examples,
         Message::ToggleHistory => app.show_history = !app.show_history,
         Message::ToggleLang => {
             app.lang = app.lang.other();
@@ -272,7 +301,48 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
             app.input = input;
             app.response = None;
             app.plot = None;
-            run_current(app);
+            // Reuse the cached result when it is already in the active
+            // language; otherwise solve it again below.
+            let cached = app
+                .history
+                .iter()
+                .find(|item| {
+                    item.input == app.input
+                        && item.mode == mode
+                        && item.lang == app.lang
+                })
+                .cloned();
+            if let Some(item) = cached {
+                app.response = Some(item.response.clone());
+                let plot = if app.show_steps {
+                    match item.plot {
+                        Some(plot) => Some(plot),
+                        None => {
+                            let plot = build_plot(
+                                &app.input,
+                                mode,
+                                &item.response,
+                                app.lang,
+                            )
+                            .map(Arc::new);
+                            if let Some(entry) = app
+                                .history
+                                .iter_mut()
+                                .find(|entry| entry.input == item.input && entry.mode == mode)
+                            {
+                                entry.plot = plot.clone();
+                            }
+                            plot
+                        }
+                    }
+                } else {
+                    None
+                };
+                app.plot = plot;
+                app.plot_cache.clear();
+            } else {
+                run_current(app);
+            }
         }
         Message::LoadExample(input) => {
             app.copied = None;
@@ -370,25 +440,21 @@ fn switch_mode(app: &mut CalculatorApp, mode: Mode) {
     app.plot = None;
     if !app.input.trim().is_empty() {
         run_current(app);
+    } else {
+        app.plot_cache.clear();
     }
 }
 
-/// Run the active tool on the current input, refresh history and the graph.
-fn run_current(app: &mut CalculatorApp) {
-    let input = app.input.trim().to_owned();
-    if input.is_empty() {
-        return;
-    }
-    let mode = app.mode;
-    let response = match mode {
-        Mode::Solve => solver::solve(&input, app.lang),
-        Mode::Inverse => solver::invert(&input, app.lang),
-    };
-    // Sampling the curve is comparatively expensive; do it once per run, not
-    // on every UI redraw.
-    let plot = if mode == Mode::Inverse || solver::inverse::is_inverse_request(&input) {
+/// Build the graph for a solved response, focusing on real roots when known.
+fn build_plot(
+    input: &str,
+    mode: Mode,
+    response: &SolveResponse,
+    lang: Lang,
+) -> Option<Plot> {
+    if mode == Mode::Inverse || solver::inverse::is_inverse_request(input) {
         let has_inverse = response.status == Status::Solved;
-        plot::build_inverse(&input, has_inverse, app.lang)
+        plot::build_inverse(input, has_inverse, lang)
     } else {
         // Real roots guide the viewport, so `log(x) = 5` is framed around 100000
         // instead of the default window.
@@ -398,8 +464,52 @@ fn run_current(app: &mut CalculatorApp) {
             .flat_map(|set| set.assignments.iter())
             .filter_map(|assignment| assignment.numeric)
             .collect();
-        plot::build_with_hints(&input, &hints, app.lang)
+        plot::build_with_hints(input, &hints, lang)
+    }
+}
+
+/// Run the active tool on the current input, refresh history and the graph.
+/// Results are cached per expression and mode so revisiting history or
+/// switching tools does not solve or sample the graph again.
+fn run_current(app: &mut CalculatorApp) {
+    let input = app.input.trim().to_owned();
+    if input.is_empty() {
+        return;
+    }
+    let mode = app.mode;
+    let lang = app.lang;
+
+    let cached = app
+        .history
+        .iter()
+        .find(|item| item.input == input && item.mode == mode && item.lang == lang)
+        .cloned();
+
+    let (response, plot) = if let Some(item) = cached {
+        let plot = if app.show_steps {
+            match item.plot {
+                Some(plot) => Some(plot),
+                None => build_plot(&input, mode, &item.response, lang).map(Arc::new),
+            }
+        } else {
+            None
+        };
+        (item.response, plot)
+    } else {
+        let response = Arc::new(match mode {
+            Mode::Solve => solver::solve(&input, lang),
+            Mode::Inverse => solver::invert(&input, lang),
+        });
+        // Sampling curves is comparatively expensive; only do it when the
+        // steps (which host the graph) are visible.
+        let plot = if app.show_steps {
+            build_plot(&input, mode, &response, lang).map(Arc::new)
+        } else {
+            None
+        };
+        (response, plot)
     };
+
     let summary = solution_summary(&response);
     let solved = response.status == Status::Solved;
     match mode {
@@ -415,11 +525,15 @@ fn run_current(app: &mut CalculatorApp) {
             summary,
             mode,
             solved,
+            lang,
+            response: response.clone(),
+            plot: plot.clone(),
         },
     );
     app.history.truncate(30);
     app.response = Some(response);
     app.plot = plot;
+    app.plot_cache.clear();
 }
 
 // ------------------------------------------------------------------- view ---
@@ -468,7 +582,6 @@ fn compact_main(app: &CalculatorApp) -> Element<'_, Message> {
         compact_header(app),
         compact_top_bar(app),
         input_card(app, true),
-        examples_block(app, true),
     ]
     .spacing(14)
     .width(Length::Fill);
@@ -478,10 +591,15 @@ fn compact_main(app: &CalculatorApp) -> Element<'_, Message> {
             app,
             response,
             app.show_steps,
-            app.plot.as_ref(),
+            app.plot.as_deref(),
+            &app.plot_cache,
             true,
         ));
     }
+
+    // Examples live below the answer on phones: they help while choosing an
+    // equation, but should never stand between solving and seeing the result.
+    body = body.push(examples_block(app, true));
 
     // Keep a small inset for the scroll rail, like the desktop body.
     let body = body.padding(Padding {
@@ -528,7 +646,8 @@ fn main_area(app: &CalculatorApp) -> Element<'_, Message> {
             app,
             response,
             app.show_steps,
-            app.plot.as_ref(),
+            app.plot.as_deref(),
+            &app.plot_cache,
             false,
         ));
     }

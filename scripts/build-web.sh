@@ -54,7 +54,10 @@ fi
 "$WB" --version
 
 echo "Building jabr for wasm32-unknown-unknown (release)…"
-cargo build --release --locked --target wasm32-unknown-unknown --bin jabr
+# Optimise the web bundle for download size and Android memory use; desktop
+# builds keep the default release optimisation level.
+CARGO_PROFILE_RELEASE_OPT_LEVEL="${JABR_WASM_OPT_LEVEL:-s}" \
+  cargo build --release --locked --target wasm32-unknown-unknown --bin jabr
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
