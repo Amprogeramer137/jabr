@@ -826,7 +826,7 @@ fn keypad<'a>(lang: Lang, mode: Mode, accent: Color) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .center_x(Length::Fill);
             let mut key = button(label)
-                .padding([12, 4])
+                .padding([13, 4])
                 .width(Length::Fill)
                 .style(key_button(accent));
             key = if token == BACKSPACE {
@@ -845,7 +845,7 @@ fn keypad<'a>(lang: Lang, mode: Mode, accent: Color) -> Element<'a, Message> {
             .center_x(Length::Fill);
         grid = grid.push(
             button(label)
-                .padding([12, 4])
+                .padding([13, 4])
                 .width(Length::Fill)
                 .style(key_button(accent))
                 .on_press(Message::Insert("f(x) = ")),

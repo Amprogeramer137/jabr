@@ -98,8 +98,6 @@ fn shadow(color: Color, y: f32, blur: f32) -> Shadow {
 
 /// STIX Two Math is an OpenType MATH face designed for scientific publishing.
 pub(super) const MATH_FONT: Font = Font::with_name("STIX Two Math");
-/// Monospaced face for the English interface.
-pub(super) const MONO_FONT: Font = Font::with_name("JetBrains Mono");
 /// Vazirmatn is a Persian/Latin face with a large, well hinted x-height.
 pub(super) const PERSIAN_FONT: Font = Font::with_name("Vazirmatn");
 
@@ -110,8 +108,6 @@ const PERSIAN_BOLD: Font = Font {
 
 pub(super) const MATH_FONT_DATA: &[u8] =
     include_bytes!("../../assets/fonts/STIXTwoMath-Regular.otf");
-pub(super) const MONO_FONT_DATA: &[u8] =
-    include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 pub(super) const PERSIAN_FONT_DATA: &[u8] =
     include_bytes!("../../assets/fonts/Vazirmatn-Regular.ttf");
 pub(super) const PERSIAN_BOLD_DATA: &[u8] = include_bytes!("../../assets/fonts/Vazirmatn-Bold.ttf");

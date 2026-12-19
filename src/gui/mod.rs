@@ -21,7 +21,7 @@
 //! * every equation, answer and mathematical fragment is set in the bundled
 //!   STIX Two Math face (a real OpenType MATH font),
 //! * all remaining text — labels, sentences, hints, buttons — uses Vazirmatn in
-//!   Persian and JetBrains Mono in English,
+//!   Persian and Vazirmatn in English,
 //! * `Shaping::Advanced` is requested everywhere, because iced's default
 //!   shaping is "basic" and would draw Persian letters disconnected and in
 //!   visual left-to-right order.
@@ -233,7 +233,6 @@ pub fn run(lang: Lang) -> iced::Result {
                 app,
                 Task::batch([
                     font::load(MATH_FONT_DATA).map(|_| Message::FontLoaded),
-                    font::load(MONO_FONT_DATA).map(|_| Message::FontLoaded),
                     font::load(PERSIAN_FONT_DATA).map(|_| Message::FontLoaded),
                     font::load(PERSIAN_BOLD_DATA).map(|_| Message::FontLoaded),
                     // Start ready to type, so the first keystroke lands in the editor.

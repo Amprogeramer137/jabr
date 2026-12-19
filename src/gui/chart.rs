@@ -239,7 +239,7 @@ fn draw_plot(frame: &mut Frame, plot: &Plot) {
                 position: Point::new(px as f32, (top + height + 4.0) as f32),
                 color: FAINT,
                 size: 8.5.into(),
-                font: MONO_FONT,
+                font: PERSIAN_FONT,
                 ..CanvasText::default()
             });
         }
@@ -256,7 +256,7 @@ fn draw_plot(frame: &mut Frame, plot: &Plot) {
                 position: Point::new((left - 4.0 - approx_width).max(2.0) as f32, py as f32),
                 color: FAINT,
                 size: 8.5.into(),
-                font: MONO_FONT,
+                font: PERSIAN_FONT,
                 ..CanvasText::default()
             });
         }
@@ -362,7 +362,7 @@ fn draw_plot(frame: &mut Frame, plot: &Plot) {
         ),
         color: FAINT,
         size: 10.0.into(),
-        font: MONO_FONT,
+        font: PERSIAN_FONT,
         ..CanvasText::default()
     });
     frame.fill_text(CanvasText {
@@ -373,7 +373,7 @@ fn draw_plot(frame: &mut Frame, plot: &Plot) {
         ),
         color: FAINT,
         size: 10.0.into(),
-        font: MONO_FONT,
+        font: PERSIAN_FONT,
         ..CanvasText::default()
     });
 }
@@ -444,7 +444,7 @@ fn draw_hover(frame: &mut Frame, plot: &Plot, position: Point) -> bool {
         position: Point::new((box_x + 5.0) as f32, (top + 5.0) as f32),
         color: DIM,
         size: 9.0.into(),
-        font: MONO_FONT,
+        font: PERSIAN_FONT,
         ..CanvasText::default()
     });
     true
