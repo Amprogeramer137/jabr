@@ -139,6 +139,9 @@ struct CalculatorApp {
     show_steps: bool,
     /// Compact layout only: examples start collapsed to keep the answer close.
     show_examples: bool,
+    /// Compact layout only: the touch keypad starts collapsed so the whole
+    /// input card fits on screen and the answer is visible immediately.
+    show_keypad: bool,
     lang: Lang,
     /// Display value of the last answer copied, so its button can confirm.
     copied: Option<String>,
@@ -156,6 +159,7 @@ enum Message {
     ClearHistory,
     ToggleSteps(bool),
     ToggleExamples,
+    ToggleKeypad,
     ToggleLang,
     ToggleHistory,
     SetMode(Mode),
@@ -227,6 +231,7 @@ pub fn run(lang: Lang) -> iced::Result {
                 plot_cache: Cache::new(),
                 history: Vec::new(),
                 show_examples: false,
+                show_keypad: false,
             };
             run_current(&mut app);
             (
@@ -250,6 +255,9 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
         }
         Message::Solve => {
             app.copied = None;
+            // On phones the keypad is a temporary overlay: once the answer is
+            // requested, fold it away so the result is visible immediately.
+            app.show_keypad = false;
             run_current(app);
         }
         Message::Clear => {
@@ -283,6 +291,7 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
             }
         }
         Message::ToggleExamples => app.show_examples = !app.show_examples,
+        Message::ToggleKeypad => app.show_keypad = !app.show_keypad,
         Message::ToggleHistory => app.show_history = !app.show_history,
         Message::ToggleLang => {
             app.lang = app.lang.other();
@@ -345,6 +354,7 @@ fn update(app: &mut CalculatorApp, message: Message) -> Task<Message> {
         }
         Message::LoadExample(input) => {
             app.copied = None;
+            app.show_keypad = false;
             app.input = input.to_owned();
             run_current(app);
         }
@@ -583,13 +593,13 @@ fn compact_view(app: &CalculatorApp) -> Element<'_, Message> {
 }
 
 fn compact_main(app: &CalculatorApp) -> Element<'_, Message> {
-    let mut body = column![
-        compact_header(app),
-        compact_top_bar(app),
-        input_card(app, true),
-    ]
-    .spacing(14)
-    .width(Length::Fill);
+    // Header and mode controls stay fixed at the top so history, language
+    // and steps are always one tap away, even while reading a long solution.
+    let top = column![compact_header(app), compact_top_bar(app)]
+        .spacing(10)
+        .width(Length::Fill);
+
+    let mut body = column![input_card(app, true)].spacing(14).width(Length::Fill);
 
     if let Some(response) = &app.response {
         body = body.push(render_response(
@@ -613,16 +623,30 @@ fn compact_main(app: &CalculatorApp) -> Element<'_, Message> {
         bottom: 20.0,
         left: 0.0,
     });
-    container(scrollable(body).height(Length::Fill).style(scroll_style))
+    let scroller = container(scrollable(body).height(Length::Fill).style(scroll_style))
         .padding(Padding {
-            top: 14.0,
+            top: 8.0,
             right: 10.0,
             bottom: 8.0,
             left: 14.0,
         })
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+
+    column![
+        container(top)
+            .padding(Padding {
+                top: 14.0,
+                right: 10.0,
+                bottom: 4.0,
+                left: 14.0,
+            })
+            .width(Length::Fill),
+        scroller,
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 /// Development hook for desktop screenshots (`CALC_COMPACT=1`): hides the

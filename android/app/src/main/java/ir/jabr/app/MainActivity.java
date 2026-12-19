@@ -73,9 +73,19 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setTextZoom(100);
         settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        // The app is fully offline, so Safe Browsing lookups only add startup
+        // work and memory without ever protecting a network request.
+        settings.setSafeBrowsingEnabled(false);
         // The assets are bundled and immutable; let WebView keep its compiled
         // code cache instead of recompiling the WebAssembly module each launch.
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        // While the activity is in the background the WebView renderer drops
+        // to the OS's least-important priority, allowing it to be reclaimed
+        // under memory pressure instead of pinning tens of megabytes alive.
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true);
 
         webView.setWebViewClient(new AssetClient());
         webView.addJavascriptInterface(new ClipboardBridge(), "AndroidClipboard");

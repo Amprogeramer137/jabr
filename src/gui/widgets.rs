@@ -262,7 +262,7 @@ pub(super) fn compact_header<'a>(app: &CalculatorApp) -> Element<'a, Message> {
         )
     };
     let history_button = button(tight_ui_bold(lang, &history_label, 11.5, DIM))
-        .padding([10, 12])
+        .padding([11, 13])
         .style(ghost_button)
         .on_press(Message::ToggleHistory);
 
@@ -272,7 +272,7 @@ pub(super) fn compact_header<'a>(app: &CalculatorApp) -> Element<'a, Message> {
         11.5,
         DIM,
     ))
-    .padding([10, 12])
+    .padding([11, 13])
     .style(ghost_button)
     .on_press(Message::ToggleLang);
 
@@ -600,7 +600,35 @@ pub(super) fn input_card(app: &CalculatorApp, compact: bool) -> Element<'_, Mess
     };
 
     let header_rest: Vec<Element<'_, Message>> = if compact {
-        vec![]
+        let keypad_on = app.show_keypad;
+        let keypad_toggle = button(
+            compact_row(
+                lang,
+                vec![
+                    dot(if keypad_on { accent } else { FAINT }, 5.0),
+                    tight_ui_bold(
+                        lang,
+                        i18n::pick_str(lang, "صفحه‌کلید", "Keypad"),
+                        10.5,
+                        if keypad_on { TEXT } else { DIM },
+                    ),
+                ],
+            )
+            .spacing(5),
+        )
+        .padding([8, 11])
+        .style(move |theme, status| {
+            if keypad_on {
+                chip_active(accent)(theme, status)
+            } else {
+                chip_button(theme, status)
+            }
+        })
+        .on_press(Message::ToggleKeypad);
+        vec![
+            Space::new(Length::Fill, Length::Shrink).into(),
+            keypad_toggle.into(),
+        ]
     } else {
         vec![
             Space::new(Length::Fill, Length::Shrink).into(),
@@ -638,8 +666,12 @@ pub(super) fn input_card(app: &CalculatorApp, compact: bool) -> Element<'_, Mess
         .spacing(if compact { 8 } else { 10 })
         .align_y(Alignment::Center);
 
-    let keys_area: Element<'_, Message> = if compact {
-        keypad(lang, mode, accent)
+    let keys_area: Option<Element<'_, Message>> = if compact {
+        if app.show_keypad {
+            Some(keypad(lang, mode, accent))
+        } else {
+            None
+        }
     } else {
         let mut row_one: Vec<(&'static str, &'static str)> = Vec::new();
         if mode == Mode::Inverse {
@@ -676,27 +708,29 @@ pub(super) fn input_card(app: &CalculatorApp, compact: bool) -> Element<'_, Mess
                 .collect()
         };
 
-        container(
-            column![
-                dir_row(
-                    lang,
-                    vec![tight_ui_bold(
+        Some(
+            container(
+                column![
+                    dir_row(
                         lang,
-                        i18n::pick_str(lang, "درج سریع", "QUICK INSERT"),
-                        10.0,
-                        FAINT,
-                    )],
-                ),
-                chip_row(lang, keys(&row_one)).spacing(6),
-                chip_row(lang, keys(&row_two)).spacing(6),
-            ]
-            .spacing(7)
-            .width(Length::Fill),
+                        vec![tight_ui_bold(
+                            lang,
+                            i18n::pick_str(lang, "درج سریع", "QUICK INSERT"),
+                            10.0,
+                            FAINT,
+                        )],
+                    ),
+                    chip_row(lang, keys(&row_one)).spacing(6),
+                    chip_row(lang, keys(&row_two)).spacing(6),
+                ]
+                .spacing(7)
+                .width(Length::Fill),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(tray_box)
+            .into(),
         )
-        .padding([10, 12])
-        .width(Length::Fill)
-        .style(tray_box)
-        .into()
     };
 
     let primary_row = compact_row(
@@ -765,9 +799,14 @@ pub(super) fn input_card(app: &CalculatorApp, compact: bool) -> Element<'_, Mess
         .into()
     };
 
+    let mut card = column![header, editor_row];
+    if let Some(keys_area) = keys_area {
+        card = card.push(keys_area);
+    }
+    card = card.push(controls);
+
     container(
-        column![header, editor_row, keys_area, controls]
-            .spacing(if compact { 12 } else { 14 })
+        card.spacing(if compact { 12 } else { 14 })
             .width(Length::Fill),
     )
     .padding(if compact { 14 } else { 20 })
@@ -1275,7 +1314,7 @@ fn answer_row<'a>(
         vec![
             block.into(),
             button(copy_content)
-                .padding(if compact { [9.0, 13.0] } else { [6.0, 11.0] })
+                .padding(if compact { [11.0, 15.0] } else { [6.0, 11.0] })
                 .style(ghost_button)
                 .on_press(Message::Copy(display))
                 .into(),
